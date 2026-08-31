@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from ..cross_encoder import RerankTimeoutError, _served_provider
+from ..cross_encoder import RANK_SCORE_PROVIDERS, RerankTimeoutError, _served_provider
 from .decision_reranker import PROVIDER_NAME as DECISION_MODEL_RERANKER
 from .decision_reranker import DecisionModelReranker, DecisionRerankOptions, rerank_options, rerank_shared_context
 from .types import MergedCandidate, ScoredResult
@@ -447,9 +447,11 @@ class CrossEncoderReranker:
         # between them is information.
         shared_context = None
         pooled_context = None
-        is_decision_model = getattr(self.cross_encoder, "provider_name", None) == DECISION_MODEL_RERANKER
+        provider_name = getattr(self.cross_encoder, "provider_name", None)
+        is_decision_model = provider_name == DECISION_MODEL_RERANKER
+        uses_shared_state = provider_name in RANK_SCORE_PROVIDERS
         prune, dedup = prune and is_decision_model, dedup and is_decision_model
-        if is_decision_model:
+        if uses_shared_state:
             contexts = {c.retrieval.context for c in candidates if c.retrieval.context}
             pooled_context = next(iter(contexts)) if len(contexts) == 1 else None
             today = f"Current date: {(now or datetime.now(timezone.utc)).date().isoformat()}"
@@ -465,11 +467,12 @@ class CrossEncoderReranker:
             if retrieval.context and not pooled_context:
                 doc_text = f"{retrieval.context}: {doc_text}"
 
-            # Add formatted date information for temporal awareness. A decision model also
-            # gets the date a memory was stored when no event date was extracted: without
-            # one it cannot tell yesterday's memory from last year's, and ranked an undated
-            # "went to a pottery class" above the dated concert "yesterday" asked for.
-            occurred_start = retrieval.occurred_start or (retrieval.mentioned_at if is_decision_model else None)
+            # Add formatted date information for temporal awareness. Pool-level rerankers
+            # (decision model, llm-multicriteria) also get the date a memory was stored
+            # when no event date was extracted: without one they cannot tell yesterday's
+            # memory from last year's, and ranked an undated "went to a pottery class"
+            # above the dated concert "yesterday" asked for.
+            occurred_start = retrieval.occurred_start or (retrieval.mentioned_at if uses_shared_state else None)
             if occurred_start:
                 # Format in two styles for better model understanding
                 # 1. ISO format: YYYY-MM-DD

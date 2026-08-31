@@ -10802,10 +10802,10 @@ class MemoryEngine(MemoryEngineInterface):
             # math, additive boosts and final sort would otherwise be invisible in
             # the phase metrics (issue #2361).
             scoring_start = time.perf_counter()
-            if scored_results and request.reranking == "cross_encoder" and served_provider == DECISION_MODEL_RERANKER:
-                # A decision model judged every candidate in the pool; its order
-                # is final. The recency / temporal / proof-count boosts would only second-guess it.
-                log_buffer.append("  [4.6] Decision model order kept (combined scoring skipped)")
+            if scored_results and request.reranking == "cross_encoder" and served_provider in RANK_SCORE_PROVIDERS:
+                # Pool-level rerankers (decision model, llm-multicriteria) judge the whole pool
+                # with dates and context already in view; the heuristic boosts would only second-guess them.
+                log_buffer.append(f"  [4.6] {served_provider} order kept (combined scoring skipped)")
             elif scored_results and request.reranking == "interleave":
                 # Interleave order is authoritative for dedup recall: do NOT re-sort by the
                 # recency/temporal boosts — that re-sort is precisely what buried the twin
