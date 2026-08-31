@@ -332,6 +332,12 @@ def run_label() -> str:
         model = os.getenv("HINDSIGHT_EVAL_SET_DECISION_MODEL_MODEL", "default model")
         return f"decision model {decision} {model} ({'drop' if prunes_candidates() else 'keep'} irrelevant)"
     provider = os.getenv("HINDSIGHT_EVAL_SET_RERANKER_PROVIDER", "local")
+    if provider == "openrouter":
+        model = os.getenv("HINDSIGHT_EVAL_SET_RERANKER_OPENROUTER_MODEL", "cohere/rerank-v3.5")
+        return f"openrouter {model}"
+    if provider in ("llm-multicriteria", "llm_multicriteria"):
+        model = os.getenv("HINDSIGHT_EVAL_SET_RERANKER_LLM_MULTICRITERIA_MODEL", "openai/gpt-6-luna")
+        return f"llm-multicriteria {model}"
     if provider != "typesafe":
         return f"{provider} reranker"
     model = os.getenv("HINDSIGHT_EVAL_SET_RERANKER_TYPESAFE_MODEL", "jev-latest")
@@ -368,7 +374,16 @@ def run_notes(manifest: Manifest | None) -> dict[str, str]:
         "reranker_provider": os.getenv("HINDSIGHT_EVAL_SET_RERANKER_PROVIDER", "local (default)"),
         "embeddings_provider": os.getenv("HINDSIGHT_EVAL_SET_EMBEDDINGS_PROVIDER", "local (default)"),
     }
-    for suffix in ("RERANKER_TYPESAFE_MODEL", "RERANKER_TYPESAFE_PRUNE_CANDIDATES", "RERANKER_LOCAL_MODEL"):
+    for suffix in (
+        "RERANKER_TYPESAFE_MODEL",
+        "RERANKER_TYPESAFE_PRUNE_CANDIDATES",
+        "RERANKER_LOCAL_MODEL",
+        "RERANKER_OPENROUTER_MODEL",
+        "RERANKER_LLM_MULTICRITERIA_MODEL",
+        "RERANKER_LLM_MULTICRITERIA_TOP_N",
+        "DECISION_MODEL_PROVIDER",
+        "DECISION_MODEL_MODEL",
+    ):
         if value := os.getenv(f"HINDSIGHT_EVAL_SET_{suffix}"):
             notes[suffix.lower()] = value
     if manifest:
