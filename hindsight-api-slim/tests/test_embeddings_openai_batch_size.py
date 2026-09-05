@@ -189,7 +189,8 @@ async def test_openai_encode_splits_on_configured_batch_size(monkeypatch):
 
     calls: list[int] = []
 
-    async def fake_create(*, model, input):
+    async def fake_create(*, model, input, encoding_format):
+        assert encoding_format == "float"
         calls.append(len(input))
         return SimpleNamespace(data=[SimpleNamespace(index=i, embedding=[0.0] * 1536) for i in range(len(input))])
 
@@ -219,7 +220,8 @@ async def test_openai_encode_passes_configured_dimensions():
 
     calls: list[int | None] = []
 
-    async def fake_create(*, model, input, dimensions=None):
+    async def fake_create(*, model, input, dimensions=None, encoding_format=None):
+        assert encoding_format == "float"
         calls.append(dimensions)
         return SimpleNamespace(data=[SimpleNamespace(index=i, embedding=[0.0] * 384) for i in range(len(input))])
 
@@ -249,7 +251,8 @@ async def test_openrouter_extra_body_reaches_every_embeddings_request(monkeypatc
     emb = create_embeddings_from_env()
     calls: list[dict | None] = []
 
-    async def fake_create(*, model, input, extra_body=None):
+    async def fake_create(*, model, input, extra_body=None, encoding_format=None):
+        assert encoding_format == "float"
         calls.append(extra_body)
         return SimpleNamespace(data=[SimpleNamespace(index=i, embedding=[0.0] * 4) for i in range(len(input))])
 
