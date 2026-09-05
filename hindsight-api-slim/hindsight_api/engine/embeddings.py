@@ -1121,7 +1121,11 @@ class OpenAIEmbeddings(Embeddings):
             self._dimension = self.MODEL_DIMENSIONS[self.model]
         else:
             # Do a test embedding to detect dimension
-            request: dict[str, Any] = {"model": self.model, "input": ["test"]}
+            request: dict[str, Any] = {
+                "model": self.model,
+                "input": ["test"],
+                "encoding_format": "float",
+            }
             if self.extra_body:
                 request["extra_body"] = self.extra_body
             # Retried like every other provider's probe, so a rate-limited endpoint at
@@ -1160,6 +1164,8 @@ class OpenAIEmbeddings(Embeddings):
         request: dict[str, Any] = {
             "model": self.model,
             "input": batch,
+            # OpenRouter may return no vectors for the SDK default (base64).
+            "encoding_format": "float",
         }
         if self.dimensions is not None:
             request["dimensions"] = self.dimensions
