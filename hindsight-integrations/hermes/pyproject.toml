@@ -16,6 +16,8 @@ dependencies = [
     # - hindsight-embed 0.10.3: the first release that keeps our PYTHONPATH out of the daemon and
     #   starts it without a visible console window on Windows. Hermes env rebuilds keep whatever
     #   already satisfies the floor, so 0.10.1 stayed installed until the floor moved (#6506).
+    # 1.x is verified by tests/test_sdk_compatibility.py against the real
+    # client HTTP wire and embed manager surface.
     "hindsight-client>=0.10.1,<2",
     "hindsight-embed>=0.10.3,<2",
 ]
@@ -25,7 +27,8 @@ dependencies = [
 package = false
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.13.0"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
