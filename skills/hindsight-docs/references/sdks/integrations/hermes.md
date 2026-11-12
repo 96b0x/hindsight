@@ -281,6 +281,8 @@ The lookup stops at the repository root. Only `bank_id` is read.
 | `auto_recall` | `true` | Automatically recall memories before each turn |
 | `recall_sync` | `true` | Recall against the current request and bounded recent dialogue before answering. Set false explicitly for legacy next-turn background prefetch. |
 | `context_compiler` | `false` | Select and organize retrieved evidence through Hermes' `auxiliary.memory_context` task; retain original text and provenance, with ranked-evidence fallback on failure. |
+| `recall_include_chunks` | `false` | Request canonical source chunks (`include_chunks: true`) alongside recalled memories on both auto-recall and `hindsight_recall`, restoring exact wording and details that consolidated observations may compress. |
+| `recall_max_chunk_tokens` | `4096` | Maximum token budget per bank for recalled source chunks when `recall_include_chunks` is enabled. |
 | `recall_indicator` | `true` | Show a `👁️ Hindsight — recalled N memories` status line when auto-recall injects memory. Turn off for customer-facing agents. |
 
 #### Custom current-turn evidence compiler

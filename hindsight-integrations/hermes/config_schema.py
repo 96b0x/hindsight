@@ -31,6 +31,14 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             description="Select original evidence using auxiliary.memory_context. Routing is configured in Hermes; failures use ranked evidence.",
         ),
         ProviderField(
+            key="recall_include_chunks",
+            label="Include source chunks",
+            kind=KIND_BOOL,
+            default=False,
+            inline=True,
+            description="Attach canonical source chunks alongside recalled memories to preserve exact wording and details.",
+        ),
+        ProviderField(
             key="mode",
             label="Mode",
             kind=KIND_SELECT,
