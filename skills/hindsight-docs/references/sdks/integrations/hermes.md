@@ -365,6 +365,8 @@ recalls everything in a chat without topics. Values are used as they are, not cl
 | `recall_cron` | `false` | Also auto-recall in scheduled (cron) runs. Off by default: Hermes starts every cron prompt with a fixed notice longer than `recall_max_input_chars`, so the recall would search for that notice instead of the job and inject unrelated memories. The `hindsight_recall` and `hindsight_reflect` tools still work in cron runs. |
 | `recall_sync` | `true` | Recall against the current request and bounded recent dialogue before answering. Set false explicitly for legacy next-turn background prefetch. |
 | `context_compiler` | `false` | Select and organize retrieved evidence through Hermes' `auxiliary.memory_context` task; retain original text and provenance, with ranked-evidence fallback on failure. |
+| `recall_include_chunks` | `false` | Request canonical source chunks (`include_chunks: true`) alongside recalled memories on both auto-recall and `hindsight_recall`, restoring exact wording and details that consolidated observations may compress. |
+| `recall_max_chunk_tokens` | `4096` | Maximum token budget per bank for recalled source chunks when `recall_include_chunks` is enabled. |
 | `recall_indicator` | `true` | Show a `👁️ Hindsight — recalled N memories` status line when auto-recall injects memory. Turn off for customer-facing agents. |
 
 Each recalled memory, in auto-recall and in the `hindsight_recall` tool, carries its dates so the model can tell an old fact from a fresh one: `- <text> (mentioned: 2026-10-18) [occurred: 2026-09-01 → 2026-09-03]`. `mentioned` is when the fact was stated, `occurred` is when the event itself happened. Dates are shown in Hermes' configured timezone; a memory without a date shows none.
