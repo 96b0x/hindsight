@@ -34,7 +34,19 @@ def api_stub():
                             "metadata": {"source": "sdk-source"},
                             "scores": {"reranker": 0.9, "final": 0.8},
                         }
-                    ]
+                    ],
+                    "chunks": (
+                        {
+                            "sdk-chunk-0": {
+                                "id": "sdk-chunk-0",
+                                "text": "SDK verbatim source chunk",
+                                "chunk_index": 0,
+                                "truncated": True,
+                            }
+                        }
+                        if body.get("include", {}).get("chunks")
+                        else None
+                    ),
                 }
             elif self.path.endswith("/reflect"):
                 response = {"text": "SDK synthesis"}
@@ -79,7 +91,15 @@ def api_stub():
 def test_real_sdk_through_public_provider_lifecycle(provider, api_stub):
     url, requests = api_stub
     client = Hindsight(base_url=url, api_key="test-only", timeout=2, user_agent="hermes-compat-test")
-    instance, _ = provider({"recall_tags": ["tag"], "recall_min_scores": {"reranker": 0.5}}, client=client)
+    instance, _ = provider(
+        {
+            "recall_tags": ["tag"],
+            "recall_min_scores": {"reranker": 0.5},
+            "recall_include_chunks": True,
+            "recall_max_chunk_tokens": 2048,
+        },
+        client=client,
+    )
     try:
         instance.on_turn_start(1, "current SDK request")
         text = instance.prefetch("current SDK request", messages=[{"role": "assistant", "content": "prior SDK answer"}])
@@ -90,6 +110,10 @@ def test_real_sdk_through_public_provider_lifecycle(provider, api_stub):
             "sdk-source",
             "sdk-tag",
             "2026-09-05T00:00:00Z",
+            "## Supporting source chunks",
+            "sdk-chunk-0",
+            "SDK verbatim source chunk",
+            "truncated=true",
         ]:
             assert fragment in text
         assert instance.recall_status().count == 1
@@ -99,6 +123,7 @@ def test_real_sdk_through_public_provider_lifecycle(provider, api_stub):
         assert recall["budget"] == "mid" and recall["max_tokens"] == 4096
         assert recall["types"] == ["observation"] and recall["tags"] == ["tag"]
         assert recall["min_scores"]["reranker"] == 0.5
+        assert recall["include"]["chunks"] == {"max_tokens": 2048}
         assert "SDK synthesis" in instance.handle_tool_call("hindsight_reflect", {"query": "synthesize"})
         instance.sync_turn("user SDK turn", "assistant SDK turn", session_id="session-1")
         instance._retain_queue.join()
