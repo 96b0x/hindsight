@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import FakeClient, FakeRecallResponse
+from hindsight_client_api.models.chunk_data import ChunkData
 from hindsight_client_api.models.recall_result import RecallResult
 from hindsight_client_api.models.recall_scores import RecallScores
 
@@ -400,4 +401,140 @@ def test_late_bank_success_cannot_clear_newer_turns_failure_cooldown(provider):
     assert result == [""] and not worker.is_alive()
     assert "primary evidence" in instance.prefetch("third request")
     assert len(vault_queries) == 2  # cooldown from the NEW request still applies
+    instance.shutdown()
+
+
+def test_recall_include_chunks_opt_in_wire_and_multibank_dedup(provider):
+    default_instance, default_fake = provider()
+    default_instance.prefetch("check default wire")
+    assert "include_chunks" not in default_fake.recalls[0]
+    assert "max_chunk_tokens" not in default_fake.recalls[0]
+    default_instance.shutdown()
+
+    calls = []
+
+    class ChunkClient(FakeClient):
+        async def arecall(self, **kw):
+            calls.append(kw)
+            if kw["bank_id"] == "primary":
+                return SimpleNamespace(
+                    results=[RecallResult(id="obs-1", text="consolidated summary", type="observation")],
+                    chunks={
+                        "c-shared": ChunkData(id="c-shared", text="exact verbatim paragraph 1", chunk_index=0),
+                    },
+                )
+            return SimpleNamespace(
+                results=[RecallResult(id="raw-2", text="vault fact", type="world", chunk_id="c-vault")],
+                chunks={
+                    "c-shared": ChunkData(id="c-shared", text="duplicate chunk text", chunk_index=0),
+                    "c-vault": ChunkData(id="c-vault", text="vault verbatim detail", chunk_index=2, truncated=True),
+                },
+            )
+
+    instance, _ = provider(
+        {
+            "bank_id": "primary",
+            "recall_additional_banks": ["vault"],
+            "recall_include_chunks": True,
+            "recall_max_chunk_tokens": 2048,
+        },
+        client=ChunkClient(),
+    )
+    block = instance.prefetch("need exact details")
+    assert all(c["include_chunks"] is True and c["max_chunk_tokens"] == 2048 for c in calls)
+    assert "## Supporting source chunks" in block
+    assert "exact verbatim paragraph 1" in block
+    assert "duplicate chunk text" not in block
+    assert "### [chunk_id=c-vault | chunk_index=2 | truncated=true]\nvault verbatim detail" in block
+    assert instance.recall_status().count == 2
+
+    tool_out = json.loads(instance.handle_tool_call("hindsight_recall", {"query": "need exact details"}))["result"]
+    assert "1. consolidated summary" in tool_out
+    assert "## Supporting source chunks" in tool_out
+    assert "exact verbatim paragraph 1" in tool_out
+    instance.shutdown()
+
+
+def test_compiled_context_filters_unselected_raw_chunks_and_keeps_chunks_out_of_compiler_prompt(provider, monkeypatch):
+    class ChunkClient(FakeClient):
+        async def arecall(self, **kw):
+            return SimpleNamespace(
+                results=[
+                    RecallResult(id="obs-1", text="observation summary", type="observation"),
+                    RecallResult(id="raw-keep", text="selected raw fact", type="world", chunk_id="c-keep"),
+                    RecallResult(id="raw-drop", text="unselected raw fact", type="world", chunk_id="c-drop"),
+                ],
+                chunks={
+                    "c-obs": ChunkData(id="c-obs", text="SECRET_CHUNK_OBS_DETAIL", chunk_index=0),
+                    "c-keep": ChunkData(id="c-keep", text="SECRET_CHUNK_KEEP_DETAIL", chunk_index=1),
+                    "c-drop": ChunkData(id="c-drop", text="SECRET_CHUNK_DROP_DETAIL", chunk_index=2),
+                },
+            )
+
+    def auxiliary(**kw):
+        prompt_json = kw["messages"][1]["content"]
+        assert "SECRET_CHUNK_" not in prompt_json
+        return completion({"current_state_ids": ["M0001", "M0002"]})
+
+    install_aux(monkeypatch, auxiliary)
+    instance, _ = provider({"context_compiler": True, "recall_include_chunks": True}, client=ChunkClient())
+    block = instance.prefetch("current question")
+    assert "SECRET_CHUNK_OBS_DETAIL" in block
+    assert "SECRET_CHUNK_KEEP_DETAIL" in block
+    assert "SECRET_CHUNK_DROP_DETAIL" not in block
+    assert instance.recall_status().count == 2
+    instance.shutdown()
+
+
+def test_min_scores_prevents_chunk_leak_on_filtered_results(provider):
+    calls = []
+
+    class FilteredClient(FakeClient):
+        async def arecall(self, **kw):
+            calls.append(kw["query"])
+            if "off-topic" in kw["query"]:
+                return SimpleNamespace(
+                    results=[
+                        RecallResult(
+                            id="low",
+                            text="noise",
+                            type="observation",
+                            scores=RecallScores(final=0.1, semantic=0.1, reranker=0.1),
+                        )
+                    ],
+                    chunks={"c-noise": ChunkData(id="c-noise", text="noise chunk must not leak", chunk_index=0)},
+                )
+            return SimpleNamespace(
+                results=[
+                    RecallResult(
+                        id="hi",
+                        text="kept fact",
+                        type="world",
+                        chunk_id="c-hi",
+                        scores=RecallScores(final=0.9, semantic=0.9, reranker=0.9),
+                    ),
+                    RecallResult(
+                        id="lo",
+                        text="dropped fact",
+                        type="world",
+                        chunk_id="c-lo",
+                        scores=RecallScores(final=0.1, semantic=0.1, reranker=0.1),
+                    ),
+                ],
+                chunks={
+                    "c-hi": ChunkData(id="c-hi", text="kept chunk detail", chunk_index=0),
+                    "c-lo": ChunkData(id="c-lo", text="dropped chunk detail", chunk_index=1),
+                },
+            )
+
+    instance, _ = provider(
+        {"recall_include_chunks": True, "recall_min_scores": {"semantic": 0.5}},
+        client=FilteredClient(),
+    )
+    assert instance.prefetch("off-topic question") == ""
+    assert instance.recall_status() is None
+    on_topic = instance.prefetch("on-topic question")
+    assert len(calls) == 2
+    assert "kept chunk detail" in on_topic
+    assert "dropped chunk detail" not in on_topic
     instance.shutdown()

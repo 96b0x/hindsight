@@ -65,6 +65,24 @@ class MemoryCandidate(BaseModel):
     chunk_id: str = ""
 
 
+class SourceChunk(BaseModel):
+    """Canonical source chunk returned alongside recalled memories."""
+
+    model_config = ConfigDict(frozen=True)
+    chunk_id: str
+    text: str
+    chunk_index: int | None = None
+    truncated: bool = False
+
+
+class _ChunkWire(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str | None = None
+    text: StrictStr = Field(validation_alias=AliasChoices("text", "chunk_text"))
+    chunk_index: int | None = None
+    truncated: bool | None = False
+
+
 class _RecallScores(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     final: float | None = None
@@ -163,6 +181,25 @@ def memory_candidate(result: Any, index: int) -> MemoryCandidate | None:
         tags=tuple(fact.tags or ()),
         source_fact_ids=tuple(fact.source_fact_ids or ()),
         chunk_id=fact.chunk_id or "",
+    )
+
+
+def source_chunk(key: str, raw: Any) -> SourceChunk | None:
+    """Validate one SDK/API chunk entry without mutating the source object."""
+    try:
+        parsed = _ChunkWire.model_validate(raw)
+    except ValidationError:
+        return None
+    if not parsed.text.strip():
+        return None
+    chunk_id = (parsed.id or str(key or "")).strip()
+    if not chunk_id:
+        return None
+    return SourceChunk(
+        chunk_id=chunk_id,
+        text=parsed.text,
+        chunk_index=parsed.chunk_index,
+        truncated=bool(parsed.truncated),
     )
 
 
@@ -300,27 +337,79 @@ def _evidence_line(candidate: MemoryCandidate) -> str:
     return line
 
 
-def render_ranked_memory_context(candidates: Sequence[MemoryCandidate]) -> CompiledMemoryContext | None:
+def _chunk_block(chunk: SourceChunk) -> str:
+    labels = [f"chunk_id={chunk.chunk_id}"]
+    if chunk.chunk_index is not None:
+        labels.append(f"chunk_index={chunk.chunk_index}")
+    if chunk.truncated:
+        labels.append("truncated=true")
+    return f"### [{' | '.join(labels)}]\n{chunk.text}"
+
+
+def render_source_chunks(chunks: Sequence[SourceChunk]) -> str:
+    """Render canonical source chunks verbatim; compiler output never enters here."""
+    usable = [chunk for chunk in chunks if chunk.text.strip()]
+    if not usable:
+        return ""
+    return "## Supporting source chunks\n" + "\n\n".join(_chunk_block(chunk) for chunk in usable)
+
+
+def _select_chunks_for_candidates(
+    candidates: Sequence[MemoryCandidate],
+    selected_ids: set[str],
+    chunks: Sequence[SourceChunk],
+) -> list[SourceChunk]:
+    """Keep chunks backing selected candidates while dropping unselected raw-fact chunks.
+
+    Observations carry no direct ``chunk_id`` on ``RecallResult`` (Hindsight expands
+    ``observation -> source_memory_ids -> chunk_ids`` server-side in rank order). When any
+    selected item is an observation without a direct ``chunk_id``, keep server-returned chunks
+    except ones tied exclusively to unselected raw facts.
+    """
+    if not chunks or not selected_ids:
+        return []
+    selected = [c for c in candidates if c.candidate_id in selected_ids]
+    selected_chunk_ids = {c.chunk_id for c in selected if c.chunk_id}
+    has_observation = any(not c.chunk_id and c.memory_type in {"", "observation"} for c in selected)
+    if not has_observation:
+        return [chunk for chunk in chunks if chunk.chunk_id in selected_chunk_ids]
+    unselected_only = {
+        c.chunk_id for c in candidates if c.candidate_id not in selected_ids and c.chunk_id
+    } - selected_chunk_ids
+    return [chunk for chunk in chunks if chunk.chunk_id not in unselected_only]
+
+
+def render_ranked_memory_context(
+    candidates: Sequence[MemoryCandidate], chunks: Sequence[SourceChunk] = ()
+) -> CompiledMemoryContext | None:
     """Deterministic fallback preserves the server's order, evidence and budget."""
     bounded = [candidate for candidate in candidates if candidate.text.strip()]
     if not bounded:
         return None
+    sections = ["## Relevant memory\n" + "\n".join(_evidence_line(candidate) for candidate in bounded)]
+    if chunk_section := render_source_chunks(chunks):
+        sections.append(chunk_section)
     text = (
         "# Current-turn Hindsight context\n"
         "Retrieved evidence ranked for this request. It may be stale or conflicting; "
-        "prefer current user input and canonical current sources.\n\n"
-        "## Relevant memory\n" + "\n".join(_evidence_line(candidate) for candidate in bounded)
+        "prefer current user input and canonical current sources.\n\n" + "\n\n".join(sections)
     )
     return CompiledMemoryContext(text, len(bounded), tuple(candidate.candidate_id for candidate in bounded))
 
 
 def compile_memory_context(
-    *, current_query: str, recent_messages: Sequence[Mapping[str, Any]] | None, candidates: Sequence[MemoryCandidate]
+    *,
+    current_query: str,
+    recent_messages: Sequence[Mapping[str, Any]] | None,
+    candidates: Sequence[MemoryCandidate],
+    chunks: Sequence[SourceChunk] = (),
 ) -> CompiledMemoryContext | None:
     """Return validated exact evidence or None for native-ranked fallback."""
     bounded = [candidate for candidate in candidates[:_MAX_CANDIDATES] if candidate.text.strip()]
     if not bounded or not content_text(current_query):
         return None
+    # Chunks stay out of _CompilerRequest: the side model only selects candidate IDs,
+    # keeping compiler prompts compact and guaranteeing chunk text cannot be rewritten.
     request = _CompilerRequest(
         current_user_request=_truncate_with_ends(content_text(current_query), _MAX_CURRENT_QUERY_CHARS),
         recent_dialogue=recent_dialogue(recent_messages),
@@ -388,6 +477,8 @@ def compile_memory_context(
             deep_lines.append(f"- [{candidate_id}] {source}")
     if deep_lines:
         rendered_sections.append("## Deep sources available\n" + "\n".join(deep_lines))
+    if chunk_section := render_source_chunks(_select_chunks_for_candidates(bounded, selected_seen, chunks)):
+        rendered_sections.append(chunk_section)
     text = (
         "# Current-turn Hindsight context\n"
         "Retrieved evidence selected for this request. It may be stale or conflicting; "

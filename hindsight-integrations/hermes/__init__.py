@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import agent.secret_scope as _secret_scope
 from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread
@@ -39,12 +39,15 @@ from utils import read_json_or_empty
 
 from .compiler import (
     MemoryCandidate,
+    SourceChunk,
     build_recall_query,
     compile_memory_context,
     content_text,
     memory_candidate,
     recent_dialogue,
     render_ranked_memory_context,
+    render_source_chunks,
+    source_chunk,
 )
 from .embedded import (
     _CLIENT_MODULES,
@@ -755,10 +758,17 @@ _SESSION_CONTEXT_TIMEOUT = 5.0
 
 
 @dataclass(frozen=True)
+class _RecallPayload:
+    results: list[Any]
+    chunks: tuple[SourceChunk, ...] = ()
+
+
+@dataclass(frozen=True)
 class _RecallResult:
     text: str = ""
     count: int = 0
     candidates: tuple[MemoryCandidate, ...] = ()
+    chunks: tuple[SourceChunk, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1113,6 +1123,19 @@ class HindsightMemoryProvider(MemoryProvider):
                 "key": "context_compiler",
                 "description": "Use auxiliary.memory_context to select retrieved evidence IDs. Invalid output falls back to ranked original evidence.",
                 "default": False,
+            },
+            {
+                "key": "recall_include_chunks",
+                "description": (
+                    "Include canonical source chunks alongside recalled memories (applies to auto-recall and "
+                    "hindsight_recall). Restores exact details consolidated observations may compress."
+                ),
+                "default": False,
+            },
+            {
+                "key": "recall_max_chunk_tokens",
+                "description": "Maximum tokens for recalled source chunks when recall_include_chunks is enabled",
+                "default": 4096,
             },
             {
                 "key": "recall_indicator",
@@ -1973,6 +1996,8 @@ class HindsightMemoryProvider(MemoryProvider):
         self._auto_recall = cfg.get("auto_recall", True) and not cron_skip
         self._recall_sync = bool(cfg.get("recall_sync", True))
         self._context_compiler = bool(cfg.get("context_compiler", False))
+        self._recall_include_chunks = bool(cfg.get("recall_include_chunks", False))
+        self._recall_max_chunk_tokens = max(1, _parse_int_setting(cfg.get("recall_max_chunk_tokens"), 4096))
         self._recall_max_tokens = _parse_int_setting(cfg.get("recall_max_tokens"), 4096)
         self._recall_split_tokens = cfg.get("recall_max_tokens_mode") == "split"
         self._recall_max_input_chars = _parse_int_setting(cfg.get("recall_max_input_chars"), 4000)
@@ -2147,10 +2172,11 @@ class HindsightMemoryProvider(MemoryProvider):
             logger.debug("Prefetch: skipped (%s)", why)
         return why is not None
 
-    def _recall(self, query: str, *, turn: _RecallTurn | None = None) -> list:
+    def _recall_payload(self, query: str, *, turn: _RecallTurn | None = None) -> _RecallPayload:
         """Semantic recall across the write set (primary bank first, then
         mirrors/additional banks), then any recall-only banks. A result whose text an
-        earlier bank already returned is dropped.
+        earlier bank already returned is dropped; chunks are deduplicated by ``chunk_id``
+        in bank and relevance order.
 
         All banks are queried concurrently, each with the configured budget and
         ``recall_max_tokens`` (an even share of it when ``recall_max_tokens_mode``
@@ -2187,6 +2213,10 @@ class HindsightMemoryProvider(MemoryProvider):
             kwargs["types"] = self._recall_types
         if self._recall_min_scores:
             kwargs["min_scores"] = self._recall_min_scores
+        # Opt-in on the wire so older servers/mocks see no extra parameters unless enabled;
+        # response chunks are still collected below whenever the server includes them.
+        if self._recall_include_chunks:
+            kwargs.update(include_chunks=True, max_chunk_tokens=self._recall_max_chunk_tokens)
 
         async def _recall_all(client):
             extra_timeout = float(self._timeout or _DEFAULT_TIMEOUT) * _EXTRA_BANK_TIMEOUT_SHARE
@@ -2207,7 +2237,10 @@ class HindsightMemoryProvider(MemoryProvider):
                 first = exc  # nothing retained to the primary yet; the extra banks still answer
             return [first, *await asyncio.gather(*extras, return_exceptions=True)]
 
-        results, seen = [], set()
+        results: list[Any] = []
+        seen: set[str] = set()
+        chunks: list[SourceChunk] = []
+        seen_chunks: set[str] = set()
         for bank_id, resp in zip(bank_ids, self._run_hindsight_operation(_recall_all)):
             is_extra = bank_id != bank_ids[0]
             # A detached old call must not clear a newer outage or start a
@@ -2226,15 +2259,46 @@ class HindsightMemoryProvider(MemoryProvider):
                         self._mark_bank_ok("recall", bank_id)
             if isinstance(resp, BaseException):
                 continue
-            bank_results = resp.results or []
-            if self._recall_min_scores:
-                bank_results = [r for r in bank_results if _clears_min_scores(r, self._recall_min_scores)]
+            raw_results = resp.results or []
+            bank_results = (
+                [r for r in raw_results if _clears_min_scores(r, self._recall_min_scores)]
+                if self._recall_min_scores
+                else raw_results
+            )
             # Drop only what an earlier bank already returned; one bank's own answer passes
             # through untouched, so a single-bank recall is exactly the server's response.
             kept = [r for r in bank_results if getattr(r, "text", None) not in seen]
             results.extend(kept)
             seen.update(text for r in kept if (text := getattr(r, "text", None)))
-        return results
+            raw_chunks = getattr(resp, "chunks", None)
+            if kept and isinstance(raw_chunks, Mapping):
+                # Never hydrate chunks for a bank whose results all failed recall_min_scores or
+                # cross-bank dedup. Observations lack a direct chunk_id on RecallResult (expanded
+                # server-side), so keep server-ordered chunks except ones tied only to dropped raw facts.
+                kept_ids = {id(r) for r in kept}
+                kept_chunk_ids = {cid for r in kept if (cid := getattr(r, "chunk_id", None))}
+                has_obs = any(
+                    not getattr(r, "chunk_id", None) and getattr(r, "type", "observation") in (None, "", "observation")
+                    for r in kept
+                )
+                dropped_only_chunks = {
+                    cid for r in raw_results if id(r) not in kept_ids and (cid := getattr(r, "chunk_id", None))
+                } - kept_chunk_ids
+                for chunk_key, raw_chunk in raw_chunks.items():
+                    parsed_chunk = source_chunk(chunk_key, raw_chunk)
+                    if parsed_chunk is None or parsed_chunk.chunk_id in seen_chunks:
+                        continue
+                    if not has_obs and parsed_chunk.chunk_id not in kept_chunk_ids:
+                        continue
+                    if has_obs and parsed_chunk.chunk_id in dropped_only_chunks:
+                        continue
+                    chunks.append(parsed_chunk)
+                    seen_chunks.add(parsed_chunk.chunk_id)
+        return _RecallPayload(results=results, chunks=tuple(chunks))
+
+    def _recall(self, query: str, *, turn: _RecallTurn | None = None) -> list:
+        """Return merged recall results across configured banks."""
+        return self._recall_payload(query, turn=turn).results
 
     def _reflect(self, query: str) -> str | None:
         kwargs: Dict[str, Any] = {"bank_id": self._bank_id, "query": query, "budget": self._reflect_budget}
@@ -2263,14 +2327,19 @@ class HindsightMemoryProvider(MemoryProvider):
             logger.debug(
                 "Recall: calling recall (bank=%s, query_len=%d, budget=%s)", self._bank_id, len(query), self._budget
             )
-            results = self._recall(query, turn=turn)
+            payload = self._recall_payload(query, turn=turn)
             candidates = tuple(
                 candidate
-                for index, result in enumerate(results, start=1)
+                for index, result in enumerate(payload.results, start=1)
                 if (candidate := memory_candidate(result, index)) is not None
             )
-            logger.debug("Recall: returned %d usable results", len(candidates))
-            return _RecallResult("\n".join(f"- {r.text}" for r in candidates), len(candidates), candidates)
+            chunks = payload.chunks if candidates else ()
+            logger.debug("Recall: returned %d usable results, %d chunks", len(candidates), len(chunks))
+            body = "\n".join(f"- {r.text}" for r in candidates)
+            chunk_section = render_source_chunks(chunks)
+            if body and chunk_section:
+                body = f"{body}\n\n{chunk_section}"
+            return _RecallResult(body, len(candidates), candidates, chunks)
         except Exception as exc:
             # Transport error bodies can echo the query or authorization headers.
             logger.warning("Hindsight recall failed (%s)", type(exc).__name__)
@@ -2362,11 +2431,14 @@ class HindsightMemoryProvider(MemoryProvider):
                 if self._context_compiler:
                     try:
                         compiled = compile_memory_context(
-                            current_query=query, recent_messages=dialogue, candidates=recalled.candidates
+                            current_query=query,
+                            recent_messages=dialogue,
+                            candidates=recalled.candidates,
+                            chunks=recalled.chunks,
                         )
                     except Exception as exc:
                         logger.debug("Hindsight context compiler failed open (%s)", type(exc).__name__)
-                arranged = compiled or render_ranked_memory_context(recalled.candidates)
+                arranged = compiled or render_ranked_memory_context(recalled.candidates, chunks=recalled.chunks)
                 if arranged is not None:
                     text, count = arranged.text, arranged.count
             with self._prefetch_lock:
@@ -2794,13 +2866,14 @@ class HindsightMemoryProvider(MemoryProvider):
     def _tool_recall(self, args: dict) -> str:
         query = args["query"]
         logger.debug("Tool hindsight_recall: bank=%s, query_len=%d, budget=%s", self._bank_id, len(query), self._budget)
-        results = self._recall(query)
-        logger.debug("Tool hindsight_recall: %d results", len(results))
+        payload = self._recall_payload(query)
+        logger.debug("Tool hindsight_recall: %d results, %d chunks", len(payload.results), len(payload.chunks))
+        if not payload.results:
+            return "No relevant memories found."
         tz = _hermes_now().tzinfo
-        return (
-            "\n".join(f"{i}. {_format_memory(r, tz)}" for i, r in enumerate(results, 1))
-            or "No relevant memories found."
-        )
+        lines = "\n".join(f"{i}. {_format_memory(r, tz)}" for i, r in enumerate(payload.results, 1))
+        chunk_section = render_source_chunks(payload.chunks)
+        return f"{lines}\n\n{chunk_section}" if chunk_section else lines
 
     def _tool_reflect(self, args: dict) -> str:
         query = args["query"]
