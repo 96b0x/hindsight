@@ -16,6 +16,7 @@ from ..cross_encoder import RANK_SCORE_PROVIDERS, RerankTimeoutError, _served_pr
 from ..decision_model import DecisionEngineFor, decision_engine
 from .decision_reranker import PROVIDER_NAME as DECISION_MODEL_RERANKER
 from .decision_reranker import DecisionModelReranker, DecisionRerankOptions, rerank_options, rerank_shared_context
+from .rerank_metadata import build_candidate_meta, rerank_candidate_metadata
 from .types import MergedCandidate, ScoredResult
 
 logger = logging.getLogger(__name__)
@@ -460,8 +461,9 @@ class CrossEncoderReranker:
         pooled_context = None
         provider_name = getattr(self.cross_encoder, "provider_name", None)
         is_decision_model = provider_name == DECISION_MODEL_RERANKER
+        is_llm_multicriteria = provider_name in {"llm-multicriteria", "llm_multicriteria"}
         uses_shared_state = provider_name in RANK_SCORE_PROVIDERS
-        prune, dedup = prune and is_decision_model, dedup and is_decision_model
+        prune, dedup = prune and (is_decision_model or is_llm_multicriteria), dedup and is_decision_model
         if uses_shared_state:
             contexts = {c.retrieval.context for c in candidates if c.retrieval.context}
             pooled_context = next(iter(contexts)) if len(contexts) == 1 else None
@@ -470,8 +472,14 @@ class CrossEncoderReranker:
 
         # Prepare query-document pairs with date information
         pairs = []
+        candidate_metas = [] if is_llm_multicriteria else None
         for candidate in candidates:
             retrieval = candidate.retrieval
+
+            if is_llm_multicriteria and candidate_metas is not None:
+                candidate_metas.append(build_candidate_meta(candidate))
+                pairs.append([query, retrieval.text])
+                continue
 
             # Use text + context for better ranking
             doc_text = retrieval.text
@@ -505,6 +513,7 @@ class CrossEncoderReranker:
         unscored: set[int] = set()
         token = _served_provider.set(None)
         shared_context_token = rerank_shared_context.set(shared_context)
+        metadata_token = rerank_candidate_metadata.set(candidate_metas)
         options_token = rerank_options.set(
             DecisionRerankOptions(
                 prune=prune,
@@ -525,6 +534,7 @@ class CrossEncoderReranker:
             served_provider = _served_provider.get()
         finally:
             rerank_shared_context.reset(shared_context_token)
+            rerank_candidate_metadata.reset(metadata_token)
             rerank_options.reset(options_token)
             if embeddings is not None and not embeddings.done():
                 embeddings.cancel()

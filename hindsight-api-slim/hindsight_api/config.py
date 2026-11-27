@@ -678,6 +678,9 @@ ENV_RERANKER_LLM_MULTICRITERIA_TOP_N = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA
 ENV_RERANKER_LLM_MULTICRITERIA_TIMEOUT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_TIMEOUT"
 ENV_RERANKER_LLM_MULTICRITERIA_MAX_CONCURRENT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_CONCURRENT"
 ENV_RERANKER_LLM_MULTICRITERIA_FALLBACK = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FALLBACK"
+ENV_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED"
+ENV_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT"
+ENV_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT"
 
 # Requesty configuration (OpenAI-compatible gateway; embeddings)
 ENV_REQUESTY_API_KEY = "HINDSIGHT_API_REQUESTY_API_KEY"
@@ -1748,6 +1751,9 @@ DEFAULT_RERANKER_LLM_MULTICRITERIA_TOP_N = 20
 DEFAULT_RERANKER_LLM_MULTICRITERIA_TIMEOUT = 60.0
 DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_CONCURRENT = 4
 DEFAULT_RERANKER_LLM_MULTICRITERIA_FALLBACK = True
+DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED = False
+DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT = 2
+DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT = False
 
 # Requesty defaults
 DEFAULT_EMBEDDINGS_REQUESTY_MODEL = "openai/text-embedding-3-small"
@@ -3341,6 +3347,9 @@ class RerankerMemberConfig:
     llm_multicriteria_timeout: float
     llm_multicriteria_max_concurrent: int
     llm_multicriteria_fallback: bool
+    llm_multicriteria_prune_superseded: bool
+    llm_multicriteria_max_per_document: int
+    llm_multicriteria_group_by_document: bool
     # flashrank
     flashrank_model: str
     flashrank_cache_dir: str | None
@@ -3530,6 +3539,15 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 ),
                 llm_multicriteria_fallback=_member_bool(
                     base, "LLM_MULTICRITERIA_FALLBACK", DEFAULT_RERANKER_LLM_MULTICRITERIA_FALLBACK
+                ),
+                llm_multicriteria_prune_superseded=_member_bool(
+                    base, "LLM_MULTICRITERIA_PRUNE_SUPERSEDED", DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED
+                ),
+                llm_multicriteria_max_per_document=_member_int(
+                    base, "LLM_MULTICRITERIA_MAX_PER_DOCUMENT", DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT
+                ),
+                llm_multicriteria_group_by_document=_member_bool(
+                    base, "LLM_MULTICRITERIA_GROUP_BY_DOCUMENT", DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT
                 ),
                 flashrank_model=_member_str(base, "FLASHRANK_MODEL", DEFAULT_RERANKER_FLASHRANK_MODEL),
                 flashrank_cache_dir=_member_opt_str(base, "FLASHRANK_CACHE_DIR"),
@@ -4067,6 +4085,9 @@ class HindsightConfig:
     reranker_llm_multicriteria_timeout: float
     reranker_llm_multicriteria_max_concurrent: int
     reranker_llm_multicriteria_fallback: bool
+    reranker_llm_multicriteria_prune_superseded: bool
+    reranker_llm_multicriteria_max_per_document: int
+    reranker_llm_multicriteria_group_by_document: bool
     reranker_litellm_api_base: str
     reranker_litellm_api_key: str | None
     reranker_litellm_model: str
@@ -4852,6 +4873,9 @@ class HindsightConfig:
             llm_multicriteria_timeout=self.reranker_llm_multicriteria_timeout,
             llm_multicriteria_max_concurrent=self.reranker_llm_multicriteria_max_concurrent,
             llm_multicriteria_fallback=self.reranker_llm_multicriteria_fallback,
+            llm_multicriteria_prune_superseded=self.reranker_llm_multicriteria_prune_superseded,
+            llm_multicriteria_max_per_document=self.reranker_llm_multicriteria_max_per_document,
+            llm_multicriteria_group_by_document=self.reranker_llm_multicriteria_group_by_document,
             # flashrank has no HindsightConfig fields — it is read from the env directly
             flashrank_model=os.environ.get(ENV_RERANKER_FLASHRANK_MODEL, DEFAULT_RERANKER_FLASHRANK_MODEL),
             flashrank_cache_dir=os.environ.get(ENV_RERANKER_FLASHRANK_CACHE_DIR, DEFAULT_RERANKER_FLASHRANK_CACHE_DIR),
@@ -5810,6 +5834,29 @@ class HindsightConfig:
             reranker_llm_multicriteria_fallback=os.getenv(
                 ENV_RERANKER_LLM_MULTICRITERIA_FALLBACK,
                 str(DEFAULT_RERANKER_LLM_MULTICRITERIA_FALLBACK),
+            )
+            .strip()
+            .lower()
+            in ("true", "1", "yes"),
+            reranker_llm_multicriteria_prune_superseded=os.getenv(
+                ENV_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED,
+                str(DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED),
+            )
+            .strip()
+            .lower()
+            in ("true", "1", "yes"),
+            reranker_llm_multicriteria_max_per_document=max(
+                0,
+                int(
+                    os.getenv(
+                        ENV_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT,
+                        str(DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT),
+                    )
+                ),
+            ),
+            reranker_llm_multicriteria_group_by_document=os.getenv(
+                ENV_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT,
+                str(DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT),
             )
             .strip()
             .lower()

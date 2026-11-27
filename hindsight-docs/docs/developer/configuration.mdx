@@ -1332,6 +1332,9 @@ The `llm-multicriteria` provider makes one structured LLM call per query over th
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_TIMEOUT` | LLM request timeout in seconds | `60.0` |
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_CONCURRENT` | Maximum concurrent LLM reranking calls | `4` |
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FALLBACK` | Fall back to fusion order on provider/validation failure (`false` raises the error) | `true` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED` | Drop explicitly superseded/spam IDs (`score=0.0`) before chunk hydration | `false` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT` | Soft top-N diversity cap per normalized document ID (`0` disables) | `2` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT` | Opt-in to cluster sibling fragments under document headers for token savings (`false` preserves incoming retrieval order) | `false` |
 | `HINDSIGHT_API_RERANKER_COHERE_API_KEY` | Cohere API key for reranking (falls back to `HINDSIGHT_API_COHERE_API_KEY`) | - |
 | `HINDSIGHT_API_RERANKER_COHERE_MODEL` | Cohere rerank model | `rerank-english-v3.0` |
 | `HINDSIGHT_API_RERANKER_COHERE_BASE_URL` | Custom base URL for any Cohere-compatible `/rerank` endpoint (Azure AI Foundry, Jina, Voyage, self-hosted BGE, etc.). When set, the `cohere` provider bypasses the Cohere SDK and calls the endpoint directly via HTTP. | - |
