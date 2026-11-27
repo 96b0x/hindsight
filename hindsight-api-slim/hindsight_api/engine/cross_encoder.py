@@ -42,10 +42,14 @@ from ..config import (
     DEFAULT_RERANKER_LLM_MULTICRITERIA_BASE_URL,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_FALLBACK,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT,
+    DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_CONCURRENT,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_MODEL,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED,
+    DEFAULT_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT,
+    DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE,
+    DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_TIMEOUT,
     DEFAULT_RERANKER_LLM_MULTICRITERIA_TOP_N,
     DEFAULT_RERANKER_LOCAL_BATCH_SIZE,
@@ -61,6 +65,8 @@ from ..config import (
     DEFAULT_RERANKER_ONNX_MAX_CONCURRENT,
     DEFAULT_RERANKER_ONNX_MAX_TOKENS,
     DEFAULT_RERANKER_ONNX_THREADS,
+    DEFAULT_RERANKER_OPENROUTER_BASE_URL,
+    DEFAULT_RERANKER_OPENROUTER_MODEL,
     DEFAULT_RERANKER_SILICONFLOW_BASE_URL,
     DEFAULT_RERANKER_SILICONFLOW_MODEL,
     DEFAULT_RERANKER_TEI_BATCH_SIZE,
@@ -1304,6 +1310,10 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
         prune_superseded: bool = DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED,
         max_per_document: int = DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT,
         group_by_document: bool = DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT,
+        reasoning_effort: str | None = DEFAULT_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT,
+        shard_size: int = DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE,
+        shard_top_k: int = DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K,
+        intent_mode: str = DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE,
     ) -> None:
         self.api_key = api_key
         self.model = model
@@ -1315,6 +1325,10 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
         self.prune_superseded = bool(prune_superseded)
         self.max_per_document = max(0, int(max_per_document))
         self.group_by_document = bool(group_by_document)
+        self.reasoning_effort = (reasoning_effort or "").strip().lower() or None
+        self.shard_size = max(0, int(shard_size))
+        self.shard_top_k = max(1, int(shard_top_k))
+        self.intent_mode = (intent_mode or DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE).strip().lower()
         self._client: LLMProvider | None = None
         self._semaphore = CrossLoopSemaphore(self.max_concurrent)
 
@@ -1341,12 +1355,15 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             base_url=self.base_url,
             timeout=self.timeout,
             max_retries=2,
+            reasoning_effort=self.reasoning_effort,
         )
         logger.info(
             "Reranker: LLM multi-criteria provider initialized "
             f"(model={self.model}, top_n={self.top_n}, max_concurrent={self.max_concurrent}, "
             f"fallback_on_error={self.fallback_on_error}, prune_superseded={self.prune_superseded}, "
-            f"max_per_document={self.max_per_document}, group_by_document={self.group_by_document})"
+            f"max_per_document={self.max_per_document}, group_by_document={self.group_by_document}, "
+            f"reasoning_effort={self.reasoning_effort}, shard_size={self.shard_size}, "
+            f"shard_top_k={self.shard_top_k}, intent_mode={self.intent_mode})"
         )
 
     @staticmethod
@@ -1434,8 +1451,10 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
         *,
         metas: list[Any] | None = None,
         group_by_document: bool = False,
+        intent_hint: str | None = None,
     ) -> str:
         from .search.rerank_metadata import format_grouped_candidates
+        from .search.rerank_strategies import intent_prompt_line
 
         shared = shared_context or f"Current date: {datetime.now(UTC).date().isoformat()}"
         skip_context = bool(shared_context and "\n\n" in shared_context)
@@ -1445,16 +1464,193 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             group_by_document=group_by_document,
             skip_context=skip_context,
         )
+        intent_line = intent_prompt_line(intent_hint)
+        intent_block = f"{intent_line}\n" if intent_line else ""
         return (
             f"{shared}\n\n"
             f"Query: {query}\n"
+            f"{intent_block}"
             f"Order the top {limit} candidate IDs, best first.\n\n"
             f"Candidates (initial retrieval order):\n{candidates_block}"
+        )
+
+    async def _call_llm_ranked(
+        self,
+        query: str,
+        documents: list[str],
+        metas: list[Any] | None,
+        limit: int,
+        *,
+        shared_context: str | None,
+        intent_hint: str | None = None,
+    ) -> tuple[_ValidatedLLMRanking, Any]:
+        assert self._client is not None and self._semaphore is not None
+        candidate_ids = [f"m{index}" for index in range(len(documents))]
+        user_prompt = self._build_user_prompt(
+            query,
+            documents,
+            limit,
+            shared_context,
+            metas=metas,
+            group_by_document=self.group_by_document,
+            intent_hint=intent_hint,
+        )
+        async with self._semaphore:
+            response = await self._client.call(
+                temperature=None,
+                max_completion_tokens=None,
+                max_retries=2,
+                initial_backoff=0.5,
+                max_backoff=4.0,
+                scope="rerank",
+                messages=[
+                    {"role": "system", "content": self._SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format=_LLMRerankingResponse,
+                strict_schema=True,
+            )
+        validated = self._validate(_LLMRerankingResponse.model_validate(response.content), candidate_ids)
+        return validated, response
+
+    async def _rank_group_sharded(
+        self,
+        query: str,
+        documents: list[str],
+        usable_metas: list[Any] | None,
+        *,
+        shared_context: str | None,
+        intent_hint: str | None,
+        hard_prune: bool,
+        effective_prune_superseded: bool,
+    ) -> list[float]:
+        from .search.rerank_metadata import apply_document_diversity_cap
+        from .search.rerank_strategies import interleave_shard_winners, partition_round_robin
+
+        count = len(documents)
+        candidate_ids = [f"m{index}" for index in range(count)]
+        shards = partition_round_robin(count, self.shard_size)
+
+        async def _run_shard(shard_indices: list[int]) -> tuple[list[int], set[int], set[int], int, int]:
+            shard_docs = [documents[i] for i in shard_indices]
+            shard_metas = [usable_metas[i] for i in shard_indices] if usable_metas is not None else None
+            shard_limit = min(self.shard_top_k, len(shard_indices))
+            try:
+                validated, response = await self._call_llm_ranked(
+                    query,
+                    shard_docs,
+                    shard_metas,
+                    shard_limit,
+                    shared_context=shared_context,
+                    intent_hint=intent_hint,
+                )
+                winners = [shard_indices[int(cid[1:])] for cid in validated.ranked_ids[:shard_limit]]
+                sup = {shard_indices[int(cid[1:])] for cid in validated.superseded_ids}
+                spam = {shard_indices[int(cid[1:])] for cid in validated.spam_ids}
+                return (
+                    winners or shard_indices[:shard_limit],
+                    sup,
+                    spam,
+                    response.usage.input_tokens or 0,
+                    response.usage.output_tokens or 0,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                if not self.fallback_on_error:
+                    raise
+                logger.warning(
+                    "Reranker: LLM multi-criteria shard failed (%s), keeping fusion slice (%d cands)",
+                    type(error).__name__,
+                    len(shard_indices),
+                )
+                return shard_indices[:shard_limit], set(), set(), 0, 0
+
+        shard_results = await asyncio.gather(*(_run_shard(s) for s in shards))
+        finalists = interleave_shard_winners([w for w, _, _, _, _ in shard_results])
+        if not finalists:
+            finalists = list(range(min(count, self.top_n)))
+
+        global_sup: set[int] = set()
+        global_spam: set[int] = set()
+        in_tokens = 0
+        out_tokens = 0
+        for _, sup, spam, itok, otok in shard_results:
+            global_sup |= sup
+            global_spam |= spam
+            in_tokens += itok
+            out_tokens += otok
+
+        finals_docs = [documents[i] for i in finalists]
+        finals_metas = [usable_metas[i] for i in finalists] if usable_metas is not None else None
+        finals_limit = min(self.top_n, len(finalists))
+        try:
+            f_val, f_resp = await self._call_llm_ranked(
+                query,
+                finals_docs,
+                finals_metas,
+                finals_limit,
+                shared_context=shared_context,
+                intent_hint=intent_hint,
+            )
+            ranked_global_indices = [finalists[int(cid[1:])] for cid in f_val.ranked_ids]
+            global_sup |= {finalists[int(cid[1:])] for cid in f_val.superseded_ids}
+            global_spam |= {finalists[int(cid[1:])] for cid in f_val.spam_ids}
+            in_tokens += f_resp.usage.input_tokens or 0
+            out_tokens += f_resp.usage.output_tokens or 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            if not self.fallback_on_error:
+                raise
+            logger.warning(
+                "Reranker: LLM multi-criteria finals failed (%s), using interleaved shard winners",
+                type(error).__name__,
+            )
+            ranked_global_indices = finalists[:finals_limit]
+
+        ranked_ids = [f"m{idx}" for idx in ranked_global_indices]
+        if self.max_per_document > 0 and usable_metas is not None and len(ranked_ids) > 1:
+            id_to_meta = {f"m{idx}": usable_metas[idx] for idx in range(count)}
+            ranked_ids = apply_document_diversity_cap(
+                ranked_ids,
+                id_to_meta,
+                max_per_doc=self.max_per_document,
+            )
+        ranked_ids = ranked_ids[: self.top_n]
+        ranked_set = set(ranked_ids)
+        spam_ids = {f"m{idx}" for idx in global_spam if f"m{idx}" not in ranked_set}
+        raw_sup_ids = (
+            {f"m{idx}" for idx in global_sup if f"m{idx}" not in ranked_set and f"m{idx}" not in spam_ids}
+            if effective_prune_superseded
+            else set()
+        )
+        superseded_ids = set() if (not ranked_ids or len(raw_sup_ids) > count // 2) else raw_sup_ids
+        demoted = superseded_ids | spam_ids
+        complete_order = [
+            *ranked_ids,
+            *(cid for cid in candidate_ids if cid not in ranked_set and cid not in demoted),
+            *(cid for cid in candidate_ids if cid in superseded_ids),
+            *(cid for cid in candidate_ids if cid in spam_ids),
+        ]
+        pruned_ids = demoted if hard_prune else None
+        logger.info(
+            f"Reranker: LLM multi-criteria TourRank ranked {count} candidates across {len(shards)} shards "
+            f"(finalists={len(finalists)}, selected={len(ranked_ids)}, superseded={len(superseded_ids)}, "
+            f"spam={len(spam_ids)}, hard_prune={hard_prune}, intent={intent_hint}, "
+            f"prompt_tokens={in_tokens}, output_tokens={out_tokens})"
+        )
+        return self._scores_from_order(
+            complete_order,
+            candidate_ids,
+            pruned_ids=pruned_ids,
+            positive_floor=hard_prune,
         )
 
     async def _rank_group(self, query: str, documents: list[str]) -> list[float]:
         from .search.decision_reranker import rerank_options, rerank_shared_context
         from .search.rerank_metadata import apply_document_diversity_cap, rerank_candidate_metadata
+        from .search.rerank_strategies import resolve_query_intent
 
         count = len(documents)
         candidate_ids = [f"m{index}" for index in range(count)]
@@ -1463,33 +1659,30 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
         options = rerank_options.get()
         hard_prune = bool(self.prune_superseded or options.prune)
         usable_metas = metas if metas is not None and len(metas) == count else None
+        shared_context = rerank_shared_context.get()
+        intent_hint = resolve_query_intent(query, self.intent_mode)
+        effective_prune_superseded = bool(hard_prune and intent_hint != "full")
 
-        user_prompt = self._build_user_prompt(
-            query,
-            documents,
-            limit,
-            rerank_shared_context.get(),
-            metas=usable_metas,
-            group_by_document=self.group_by_document,
-        )
+        if self.shard_size > 0 and count > self.shard_size:
+            return await self._rank_group_sharded(
+                query,
+                documents,
+                usable_metas,
+                shared_context=shared_context,
+                intent_hint=intent_hint,
+                hard_prune=hard_prune,
+                effective_prune_superseded=effective_prune_superseded,
+            )
+
         try:
-            assert self._client is not None and self._semaphore is not None
-            async with self._semaphore:
-                response = await self._client.call(
-                    temperature=None,
-                    max_completion_tokens=None,
-                    max_retries=2,
-                    initial_backoff=0.5,
-                    max_backoff=4.0,
-                    scope="rerank",
-                    messages=[
-                        {"role": "system", "content": self._SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    response_format=_LLMRerankingResponse,
-                    strict_schema=True,
-                )
-            validated = self._validate(_LLMRerankingResponse.model_validate(response.content), candidate_ids)
+            validated, response = await self._call_llm_ranked(
+                query,
+                documents,
+                usable_metas,
+                limit,
+                shared_context=shared_context,
+                intent_hint=intent_hint,
+            )
             ranked_ids = validated.ranked_ids
             if self.max_per_document > 0 and usable_metas is not None and len(ranked_ids) > 1:
                 id_to_meta = {f"m{idx}": usable_metas[idx] for idx in range(count)}
@@ -1512,7 +1705,8 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             return self._fallback_scores(count, positive_floor=hard_prune)
 
         ranked_set = set(ranked_ids)
-        demoted = validated.superseded_ids | validated.spam_ids
+        superseded_ids = validated.superseded_ids if (effective_prune_superseded or not hard_prune) else set()
+        demoted = superseded_ids | validated.spam_ids
         complete_order = [
             *ranked_ids,
             *(
@@ -1520,14 +1714,14 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
                 for candidate_id in candidate_ids
                 if candidate_id not in ranked_set and candidate_id not in demoted
             ),
-            *(candidate_id for candidate_id in candidate_ids if candidate_id in validated.superseded_ids),
+            *(candidate_id for candidate_id in candidate_ids if candidate_id in superseded_ids),
             *(candidate_id for candidate_id in candidate_ids if candidate_id in validated.spam_ids),
         ]
         pruned_ids = demoted if hard_prune else None
         logger.info(
             f"Reranker: LLM multi-criteria ranked {count} candidates "
-            f"(selected={len(ranked_ids)}, superseded={len(validated.superseded_ids)}, "
-            f"spam={len(validated.spam_ids)}, hard_prune={hard_prune}, "
+            f"(selected={len(ranked_ids)}, superseded={len(superseded_ids)}, "
+            f"spam={len(validated.spam_ids)}, hard_prune={hard_prune}, intent={intent_hint}, "
             f"prompt_tokens={response.usage.input_tokens}, output_tokens={response.usage.output_tokens})"
         )
         return self._scores_from_order(
@@ -2905,7 +3099,7 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
                 f"{member.env_name('LLM_MULTICRITERIA_API_KEY')}{shared} is required "
                 f"when {member.env_name('PROVIDER')} is 'llm-multicriteria'"
             )
-        return LLMMultiCriteriaCrossEncoder(
+        llm_encoder = LLMMultiCriteriaCrossEncoder(
             api_key=api_key,
             model=member.llm_multicriteria_model,
             base_url=member.llm_multicriteria_base_url,
@@ -2916,6 +3110,61 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
             prune_superseded=member.llm_multicriteria_prune_superseded,
             max_per_document=member.llm_multicriteria_max_per_document,
             group_by_document=member.llm_multicriteria_group_by_document,
+            reasoning_effort=member.llm_multicriteria_reasoning_effort,
+            shard_size=member.llm_multicriteria_shard_size,
+            shard_top_k=member.llm_multicriteria_shard_top_k,
+            intent_mode=member.llm_multicriteria_intent_mode,
+        )
+        funnel_provider = member.llm_multicriteria_funnel_provider.strip().lower()
+        if not funnel_provider:
+            return llm_encoder
+
+        from .search.rerank_strategies import CascadingCrossEncoder
+
+        funnel_model = member.llm_multicriteria_funnel_model.strip()
+        if funnel_provider == "openrouter":
+            s1_key = member.openrouter_api_key or api_key
+            stage1: CrossEncoderModel = CohereCrossEncoder(
+                api_key=s1_key,
+                model=funnel_model or DEFAULT_RERANKER_OPENROUTER_MODEL,
+                base_url=member.openrouter_base_url or DEFAULT_RERANKER_OPENROUTER_BASE_URL,
+                timeout=member.openrouter_timeout,
+            )
+        elif funnel_provider == "cohere":
+            s1_key = member.cohere_api_key or api_key
+            stage1 = CohereCrossEncoder(
+                api_key=s1_key,
+                model=funnel_model or DEFAULT_RERANKER_COHERE_MODEL,
+                base_url=member.cohere_base_url,
+                timeout=member.cohere_timeout,
+                max_concurrent=member.cohere_max_concurrent,
+            )
+        elif funnel_provider in ("typesafe", "decision_model"):
+            from .decision_model import DecisionModel
+            from .search.decision_reranker import DecisionModelReranker
+
+            s1_key = member.typesafe_api_key or member.openrouter_api_key or api_key
+            dm = DecisionModel(
+                provider="typesafe",
+                api_key=s1_key,
+                model=funnel_model or member.typesafe_model,
+                base_url="https://openrouter.ai/api",
+                timeout=member.typesafe_timeout,
+                max_concurrent=member.typesafe_max_concurrent,
+                max_request_tokens=26000,
+                tokenizer=None,
+            )
+            stage1 = DecisionModelReranker(client=dm)
+        else:
+            raise ValueError(
+                f"Unknown {member.env_name('LLM_MULTICRITERIA_FUNNEL_PROVIDER')}: {funnel_provider!r}. "
+                "Supported: 'openrouter', 'cohere', 'typesafe', 'decision_model'"
+            )
+        return CascadingCrossEncoder(
+            stage1,
+            llm_encoder,
+            funnel_top_k=member.llm_multicriteria_funnel_top_k,
+            skip_margin=member.llm_multicriteria_funnel_skip_margin,
         )
     elif provider == "jina-mlx":
         return JinaMLXCrossEncoder()

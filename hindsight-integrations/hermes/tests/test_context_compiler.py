@@ -9,6 +9,7 @@ from hindsight_hermes.compiler import (
     build_recall_query,
     compile_memory_context,
     render_ranked_memory_context,
+    render_structured_memory_context,
 )
 
 
@@ -196,3 +197,54 @@ def test_conflict_and_deep_source_ids_must_be_primary_selections(monkeypatch):
 
 def test_tiny_retrieval_budget_keeps_intent_instead_of_only_a_heading():
     assert build_recall_query("current intent", [], max_chars=7) == "current"
+
+
+def test_single_hop_structured_compiler_renders_sections_and_skips_llm(monkeypatch):
+    def fail_if_called(**_kwargs):
+        raise AssertionError("call_auxiliary_task must not be called in single_hop mode")
+
+    monkeypatch.setattr(sys.modules["agent.memory_provider"], "call_auxiliary_task", fail_if_called, raising=False)
+    candidates = [
+        MemoryCandidate(
+            candidate_id="M0001",
+            memory_id="m1",
+            text="Active deployment uses openrouter gpt-6-luna.",
+            memory_type="world",
+            document_id="topics/stack.md",
+            metadata={"status": "current"},
+        ),
+        MemoryCandidate(
+            candidate_id="M0002",
+            memory_id="m2",
+            text="Extra stacked chunk 2 from same topic.",
+            memory_type="world",
+            document_id="topics/stack.md",
+        ),
+        MemoryCandidate(
+            candidate_id="M0003",
+            memory_id="m3",
+            text="Extra stacked chunk 3 from same topic.",
+            memory_type="world",
+            document_id="topics/stack.md",
+        ),
+        MemoryCandidate(
+            candidate_id="M0004",
+            memory_id="m4",
+            text="Previous setup used local model.",
+            memory_type="experience",
+            document_id="2026-06-01.md",
+            metadata={"status": "historical"},
+        ),
+    ]
+    compiled = render_structured_memory_context(
+        candidates,
+        current_query="What is my current stack?",
+        max_selected=3,
+        max_per_doc=2,
+    )
+    assert compiled is not None
+    assert "## Current state" in compiled.text
+    assert "## Prior decisions and preferences" in compiled.text
+    assert "## Deep sources available" in compiled.text
+    # Soft per-doc cap=2 prioritizes M0004 from a 2nd doc over 3rd fragment M0003 from topics/stack.md
+    assert compiled.selected_ids == ("M0001", "M0002", "M0004")
