@@ -47,6 +47,7 @@ from .compiler import (
     recent_dialogue,
     render_ranked_memory_context,
     render_source_chunks,
+    render_structured_memory_context,
     source_chunk,
 )
 from .embedded import (
@@ -1996,6 +1997,8 @@ class HindsightMemoryProvider(MemoryProvider):
         self._auto_recall = cfg.get("auto_recall", True) and not cron_skip
         self._recall_sync = bool(cfg.get("recall_sync", True))
         self._context_compiler = bool(cfg.get("context_compiler", False))
+        mode_raw = str(cfg.get("context_compiler_mode") or "llm").strip().lower()
+        self._context_compiler_mode = mode_raw if mode_raw in {"llm", "single_hop", "off"} else "llm"
         self._recall_include_chunks = bool(cfg.get("recall_include_chunks", False))
         self._recall_max_chunk_tokens = max(1, _parse_int_setting(cfg.get("recall_max_chunk_tokens"), 4096))
         self._recall_max_tokens = _parse_int_setting(cfg.get("recall_max_tokens"), 4096)
@@ -2428,7 +2431,7 @@ class HindsightMemoryProvider(MemoryProvider):
             text, count = recalled.text, recalled.count
             if recalled.candidates:
                 compiled = None
-                if self._context_compiler:
+                if self._context_compiler and self._context_compiler_mode == "llm":
                     try:
                         compiled = compile_memory_context(
                             current_query=query,
@@ -2438,6 +2441,12 @@ class HindsightMemoryProvider(MemoryProvider):
                         )
                     except Exception as exc:
                         logger.debug("Hindsight context compiler failed open (%s)", type(exc).__name__)
+                elif self._context_compiler and self._context_compiler_mode == "single_hop":
+                    compiled = render_structured_memory_context(
+                        recalled.candidates,
+                        chunks=recalled.chunks,
+                        current_query=query,
+                    )
                 arranged = compiled or render_ranked_memory_context(recalled.candidates, chunks=recalled.chunks)
                 if arranged is not None:
                     text, count = arranged.text, arranged.count

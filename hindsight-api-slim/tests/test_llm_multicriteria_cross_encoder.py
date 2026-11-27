@@ -557,3 +557,123 @@ def test_document_diversity_cap_reorders_within_ranked_and_exempts_observations(
     }
     reordered = apply_document_diversity_cap(["m0", "m1", "m2", "m3", "m4", "m5", "m6"], id_to_meta, max_per_doc=2)
     assert reordered == ["m0", "m1", "m3", "m4", "m5", "m6", "m2"]
+
+
+@pytest.mark.asyncio
+async def test_phase2_reasoning_effort_and_cascading_funnel():
+    from hindsight_api.engine.search.rerank_metadata import rerank_candidate_metadata
+    from hindsight_api.engine.search.rerank_strategies import (
+        CascadingCrossEncoder,
+        classify_query_intent,
+        query_needs_deep_stage2,
+    )
+    from hindsight_api.engine.search.reranking import CrossEncoderReranker
+    from hindsight_api.engine.search.types import MergedCandidate, RetrievalResult
+
+    assert classify_query_intent("What is my current editor status?") == "head"
+    assert classify_query_intent("Why did we migrate away from Postgres?") == "full"
+    assert query_needs_deep_stage2("Why did this outage happen?") is True
+
+    # Verify config parsing of new Phase 2/3/4 env vars + CascadingCrossEncoder construction
+    env = {
+        "HINDSIGHT_API_OPENROUTER_API_KEY": "shared-key",
+        "HINDSIGHT_API_RERANKER_PROVIDER": "llm-multicriteria",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT": "low",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE": "100",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K": "12",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_INTENT_MODE": "head",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER": "typesafe",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL": "typesafe/jev-1.14",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K": "3",
+        "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN": "0.4",
+        "HINDSIGHT_API_ENABLE_RAW_CHUNK_FTS": "true",
+        "HINDSIGHT_API_RAW_CHUNK_FTS_LIMIT": "18",
+    }
+    with patch.dict(os.environ, env, clear=False):
+        cfg = HindsightConfig.from_env()
+        assert cfg.enable_raw_chunk_fts is True
+        assert cfg.raw_chunk_fts_limit == 18
+        cascaded = create_cross_encoder_from_env()
+
+    assert isinstance(cascaded, CascadingCrossEncoder)
+    assert cascaded.funnel_top_k == 3
+    assert cascaded.skip_margin == 0.4
+    assert isinstance(cascaded.stage2, LLMMultiCriteriaCrossEncoder)
+    assert cascaded.stage2.reasoning_effort == "low"
+    assert cascaded.stage2.shard_size == 100
+    assert cascaded.stage2.shard_top_k == 12
+    assert cascaded.stage2.intent_mode == "head"
+
+    # End-to-end CascadingCrossEncoder preserves Stage-2 ranking + aligned metadata + floor
+    seen_meta_docs: list[str | None] = []
+
+    class StubStage1(LLMMultiCriteriaCrossEncoder):
+        def __init__(self):
+            pass
+
+        @property
+        def provider_name(self) -> str:
+            return "stub-stage1"
+
+        async def initialize(self) -> None:
+            return None
+
+        async def _predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+            score_map = {"t0": 0.1, "t1": 0.7, "t2": 0.8, "t3": 0.2, "t4": 0.9}
+            return [score_map[doc] for _q, doc in pairs]
+
+    stage2 = LLMMultiCriteriaCrossEncoder(api_key="test", top_n=3, prune_superseded=True, reasoning_effort="low")
+    await stage2.initialize()
+    assert stage2._client is not None
+    assert stage2._client._provider_impl.reasoning_effort == "low"
+
+    async def fake_s2_call(**kwargs):
+        seen_meta = rerank_candidate_metadata.get()
+        seen_meta_docs.extend(m.normalized_doc for m in (seen_meta or []))
+        return LLMCallResult(content=_LLMRerankingResponse(ranked=["m2", "m0"], superseded_ids=["m1"], spam_ids=[]))
+
+    stage2._client = SimpleNamespace(call=AsyncMock(side_effect=fake_s2_call))
+    cascade = CascadingCrossEncoder(StubStage1(), stage2, funnel_top_k=3)
+    cands = [
+        MergedCandidate(
+            retrieval=RetrievalResult(id=f"c-{i}", text=f"t{i}", fact_type="world", document_id=f"topics/d{i}.md"),
+            rrf_score=1.0 / (i + 1),
+        )
+        for i in range(5)
+    ]
+    outcome = await CrossEncoderReranker(cross_encoder=cascade).rerank("current status?", cands)
+    assert seen_meta_docs == ["topics/d4.md", "topics/d2.md", "topics/d1.md"]
+    assert [r.candidate.retrieval.id for r in outcome.results] == ["c-1", "c-4", "c-3", "c-0"]
+    assert min(r.weight for r in outcome.results) >= 0.05
+
+
+@pytest.mark.asyncio
+async def test_phase3_tourrank_sharding_and_intent_full_suppresses_supersession():
+    from hindsight_api.engine.search.rerank_strategies import interleave_shard_winners, partition_round_robin
+
+    shards = partition_round_robin(7, 3)
+    assert shards == [[0, 3, 6], [1, 4], [2, 5]]
+    assert interleave_shard_winners([[6, 0], [4, 1], [5, 2]]) == [6, 4, 5, 0, 1, 2]
+
+    encoder = LLMMultiCriteriaCrossEncoder(
+        api_key="test",
+        top_n=3,
+        shard_size=3,
+        shard_top_k=2,
+        prune_superseded=True,
+        intent_mode="auto",
+    )
+    calls: list[str] = []
+
+    async def fake_call(**kwargs):
+        user_msg = kwargs["messages"][1]["content"]
+        calls.append(user_msg)
+        if len(calls) <= 3:
+            return LLMCallResult(content=_LLMRerankingResponse(ranked=["m1", "m0"], superseded_ids=[], spam_ids=[]))
+        return LLMCallResult(content=_LLMRerankingResponse(ranked=["m0"], superseded_ids=["m1"], spam_ids=[]))
+
+    encoder._client = SimpleNamespace(call=AsyncMock(side_effect=fake_call))
+    scores = await encoder._rank_group("Why did the outage happen?", [f"doc-{i}" for i in range(7)])
+    assert len(calls) == 4
+    assert all("Intent mode: full" in msg for msg in calls)
+    assert min(scores) >= 0.05

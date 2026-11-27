@@ -10709,6 +10709,7 @@ class MemoryEngine(MemoryEngineInterface):
             bm25_results = []
             graph_results = []
             temporal_results = []
+            chunk_bm25_results = []
             aggregated_timings = {
                 "semantic": 0.0,
                 "bm25": 0.0,
@@ -10735,6 +10736,8 @@ class MemoryEngine(MemoryEngineInterface):
                 graph_results.extend(retrieval_result.graph)
                 if retrieval_result.temporal:
                     temporal_results.extend(retrieval_result.temporal)
+                if retrieval_result.chunk_bm25:
+                    chunk_bm25_results.extend(retrieval_result.chunk_bm25)
                 # Track max timing for each method (since they run in parallel across fact types)
                 for method, duration in retrieval_result.timings.items():
                     aggregated_timings[method] = max(aggregated_timings.get(method, 0.0), duration)
@@ -10976,10 +10979,13 @@ class MemoryEngine(MemoryEngineInterface):
             fusion_span.set_attribute("hindsight.temporal_count", len(temporal_results) if temporal_results else 0)
 
             try:
-                # Merge 3 or 4 result lists depending on temporal constraint
+                # Merge 3, 4, or 5 result lists depending on temporal constraint and raw-chunk FTS
                 result_lists = [semantic_results, bm25_results, graph_results]
                 if temporal_results:
                     result_lists.append(temporal_results)
+                if chunk_bm25_results:
+                    chunk_bm25_results.sort(key=lambda r: r.bm25_score or 0, reverse=True)
+                    result_lists.append(chunk_bm25_results)
                 fuse = interleave_fusion if request.reranking == "interleave" else reciprocal_rank_fusion
                 merged_candidates = fuse(result_lists)
 

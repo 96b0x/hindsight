@@ -872,6 +872,7 @@ class RecallArms:
     bm25: list = field(default_factory=list)
     graph: list = field(default_factory=list)
     temporal: list = field(default_factory=list)
+    chunk_bm25: list = field(default_factory=list)
 
 
 #: How many semantic hits seed the graph arm's link expansion — its entry points into the graph.

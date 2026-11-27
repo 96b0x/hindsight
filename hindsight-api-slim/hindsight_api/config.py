@@ -681,6 +681,14 @@ ENV_RERANKER_LLM_MULTICRITERIA_FALLBACK = "HINDSIGHT_API_RERANKER_LLM_MULTICRITE
 ENV_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED"
 ENV_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT"
 ENV_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT"
+ENV_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT"
+ENV_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE"
+ENV_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K"
+ENV_RERANKER_LLM_MULTICRITERIA_INTENT_MODE = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_INTENT_MODE"
+ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER"
+ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL"
+ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K"
+ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN = "HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN"
 
 # Requesty configuration (OpenAI-compatible gateway; embeddings)
 ENV_REQUESTY_API_KEY = "HINDSIGHT_API_REQUESTY_API_KEY"
@@ -1295,6 +1303,8 @@ ENV_BM25_MIN_SCORE = "HINDSIGHT_API_BM25_MIN_SCORE"
 ENV_BM25_MAX_QUERY_TERMS = "HINDSIGHT_API_BM25_MAX_QUERY_TERMS"
 ENV_BM25_SELECTIVE_TERMS = "HINDSIGHT_API_BM25_SELECTIVE_TERMS"
 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ"
+ENV_ENABLE_RAW_CHUNK_FTS = "HINDSIGHT_API_ENABLE_RAW_CHUNK_FTS"
+ENV_RAW_CHUNK_FTS_LIMIT = "HINDSIGHT_API_RAW_CHUNK_FTS_LIMIT"
 ENV_RECALL_MAX_CANDIDATES_PER_SOURCE = "HINDSIGHT_API_RECALL_MAX_CANDIDATES_PER_SOURCE"
 # Per-strategy recall boost. Prioritises specific retrieval arms (semantic,
 # bm25, graph, temporal) on recall via a human priority level — e.g.
@@ -1609,6 +1619,8 @@ DEFAULT_BM25_SELECTIVE_TERMS = True
 # of the bank and can push PostgreSQL off the GIN index (#6953). The rarest term
 # is always kept so the query never goes empty. 1.0 keeps every term (off).
 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = 1.0
+DEFAULT_ENABLE_RAW_CHUNK_FTS = False
+DEFAULT_RAW_CHUNK_FTS_LIMIT = 25
 # Per-source candidate cap applied to each retrieval arm (semantic, BM25, graph,
 # temporal) before RRF, so a single over-expanding backend cannot fill the
 # reranker's global candidate budget on its own. 0 disables the cap.
@@ -1754,6 +1766,14 @@ DEFAULT_RERANKER_LLM_MULTICRITERIA_FALLBACK = True
 DEFAULT_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED = False
 DEFAULT_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT = 2
 DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT = False
+DEFAULT_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT: str | None = None
+DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE = 0
+DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K = 12
+DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE = "auto"
+DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER = ""
+DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL = ""
+DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K = 64
+DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN = 0.0
 
 # Requesty defaults
 DEFAULT_EMBEDDINGS_REQUESTY_MODEL = "openai/text-embedding-3-small"
@@ -3350,6 +3370,14 @@ class RerankerMemberConfig:
     llm_multicriteria_prune_superseded: bool
     llm_multicriteria_max_per_document: int
     llm_multicriteria_group_by_document: bool
+    llm_multicriteria_reasoning_effort: str | None
+    llm_multicriteria_shard_size: int
+    llm_multicriteria_shard_top_k: int
+    llm_multicriteria_intent_mode: str
+    llm_multicriteria_funnel_provider: str
+    llm_multicriteria_funnel_model: str
+    llm_multicriteria_funnel_top_k: int
+    llm_multicriteria_funnel_skip_margin: float
     # flashrank
     flashrank_model: str
     flashrank_cache_dir: str | None
@@ -3548,6 +3576,28 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 ),
                 llm_multicriteria_group_by_document=_member_bool(
                     base, "LLM_MULTICRITERIA_GROUP_BY_DOCUMENT", DEFAULT_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT
+                ),
+                llm_multicriteria_reasoning_effort=_member_opt_str(base, "LLM_MULTICRITERIA_REASONING_EFFORT"),
+                llm_multicriteria_shard_size=_member_int(
+                    base, "LLM_MULTICRITERIA_SHARD_SIZE", DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE
+                ),
+                llm_multicriteria_shard_top_k=_member_int(
+                    base, "LLM_MULTICRITERIA_SHARD_TOP_K", DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K
+                ),
+                llm_multicriteria_intent_mode=_member_str(
+                    base, "LLM_MULTICRITERIA_INTENT_MODE", DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE
+                ),
+                llm_multicriteria_funnel_provider=_member_str(
+                    base, "LLM_MULTICRITERIA_FUNNEL_PROVIDER", DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER
+                ),
+                llm_multicriteria_funnel_model=_member_str(
+                    base, "LLM_MULTICRITERIA_FUNNEL_MODEL", DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL
+                ),
+                llm_multicriteria_funnel_top_k=_member_int(
+                    base, "LLM_MULTICRITERIA_FUNNEL_TOP_K", DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K
+                ),
+                llm_multicriteria_funnel_skip_margin=_member_float(
+                    base, "LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN", DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN
                 ),
                 flashrank_model=_member_str(base, "FLASHRANK_MODEL", DEFAULT_RERANKER_FLASHRANK_MODEL),
                 flashrank_cache_dir=_member_opt_str(base, "FLASHRANK_CACHE_DIR"),
@@ -4088,6 +4138,14 @@ class HindsightConfig:
     reranker_llm_multicriteria_prune_superseded: bool
     reranker_llm_multicriteria_max_per_document: int
     reranker_llm_multicriteria_group_by_document: bool
+    reranker_llm_multicriteria_reasoning_effort: str | None
+    reranker_llm_multicriteria_shard_size: int
+    reranker_llm_multicriteria_shard_top_k: int
+    reranker_llm_multicriteria_intent_mode: str
+    reranker_llm_multicriteria_funnel_provider: str
+    reranker_llm_multicriteria_funnel_model: str
+    reranker_llm_multicriteria_funnel_top_k: int
+    reranker_llm_multicriteria_funnel_skip_margin: float
     reranker_litellm_api_base: str
     reranker_litellm_api_key: str | None
     reranker_litellm_model: str
@@ -4503,6 +4561,8 @@ class HindsightConfig:
     bm25_max_query_terms: int = DEFAULT_BM25_MAX_QUERY_TERMS
     bm25_selective_terms: bool = DEFAULT_BM25_SELECTIVE_TERMS
     text_search_extension_native_max_term_doc_freq: float = DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ
+    enable_raw_chunk_fts: bool = DEFAULT_ENABLE_RAW_CHUNK_FTS
+    raw_chunk_fts_limit: int = DEFAULT_RAW_CHUNK_FTS_LIMIT
 
     # Webhook SSRF hardening (static, server-level only — deliberately NOT
     # per-bank configurable: a tenant must not be able to re-open the private
@@ -4876,6 +4936,14 @@ class HindsightConfig:
             llm_multicriteria_prune_superseded=self.reranker_llm_multicriteria_prune_superseded,
             llm_multicriteria_max_per_document=self.reranker_llm_multicriteria_max_per_document,
             llm_multicriteria_group_by_document=self.reranker_llm_multicriteria_group_by_document,
+            llm_multicriteria_reasoning_effort=self.reranker_llm_multicriteria_reasoning_effort,
+            llm_multicriteria_shard_size=self.reranker_llm_multicriteria_shard_size,
+            llm_multicriteria_shard_top_k=self.reranker_llm_multicriteria_shard_top_k,
+            llm_multicriteria_intent_mode=self.reranker_llm_multicriteria_intent_mode,
+            llm_multicriteria_funnel_provider=self.reranker_llm_multicriteria_funnel_provider,
+            llm_multicriteria_funnel_model=self.reranker_llm_multicriteria_funnel_model,
+            llm_multicriteria_funnel_top_k=self.reranker_llm_multicriteria_funnel_top_k,
+            llm_multicriteria_funnel_skip_margin=self.reranker_llm_multicriteria_funnel_skip_margin,
             # flashrank has no HindsightConfig fields — it is read from the env directly
             flashrank_model=os.environ.get(ENV_RERANKER_FLASHRANK_MODEL, DEFAULT_RERANKER_FLASHRANK_MODEL),
             flashrank_cache_dir=os.environ.get(ENV_RERANKER_FLASHRANK_CACHE_DIR, DEFAULT_RERANKER_FLASHRANK_CACHE_DIR),
@@ -5774,6 +5842,12 @@ class HindsightConfig:
                 os.getenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ),
                 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
             ),
+            enable_raw_chunk_fts=_parse_boolean_env(ENV_ENABLE_RAW_CHUNK_FTS, DEFAULT_ENABLE_RAW_CHUNK_FTS),
+            raw_chunk_fts_limit=_parse_non_negative_int(
+                ENV_RAW_CHUNK_FTS_LIMIT,
+                os.getenv(ENV_RAW_CHUNK_FTS_LIMIT),
+                DEFAULT_RAW_CHUNK_FTS_LIMIT,
+            ),
             recall_max_candidates_per_source=int(
                 os.getenv(ENV_RECALL_MAX_CANDIDATES_PER_SOURCE, str(DEFAULT_RECALL_MAX_CANDIDATES_PER_SOURCE))
             ),
@@ -5861,6 +5935,58 @@ class HindsightConfig:
             .strip()
             .lower()
             in ("true", "1", "yes"),
+            reranker_llm_multicriteria_reasoning_effort=(
+                os.getenv(ENV_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT) or ""
+            ).strip()
+            or DEFAULT_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT,
+            reranker_llm_multicriteria_shard_size=_parse_non_negative_int(
+                ENV_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE,
+                os.getenv(ENV_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE),
+                DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE,
+            ),
+            reranker_llm_multicriteria_shard_top_k=max(
+                1,
+                int(
+                    os.getenv(
+                        ENV_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K,
+                        str(DEFAULT_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K),
+                    )
+                ),
+            ),
+            reranker_llm_multicriteria_intent_mode=(
+                os.getenv(ENV_RERANKER_LLM_MULTICRITERIA_INTENT_MODE, DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE)
+                .strip()
+                .lower()
+                or DEFAULT_RERANKER_LLM_MULTICRITERIA_INTENT_MODE
+            ),
+            reranker_llm_multicriteria_funnel_provider=os.getenv(
+                ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER,
+                DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER,
+            )
+            .strip()
+            .lower(),
+            reranker_llm_multicriteria_funnel_model=os.getenv(
+                ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL,
+                DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL,
+            ).strip(),
+            reranker_llm_multicriteria_funnel_top_k=max(
+                1,
+                int(
+                    os.getenv(
+                        ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K,
+                        str(DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K),
+                    )
+                ),
+            ),
+            reranker_llm_multicriteria_funnel_skip_margin=max(
+                0.0,
+                float(
+                    os.getenv(
+                        ENV_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN,
+                        str(DEFAULT_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN),
+                    )
+                ),
+            ),
             # LiteLLM reranker (with backward-compatible fallback to shared config)
             reranker_litellm_api_base=os.getenv(ENV_RERANKER_LITELLM_API_BASE)
             or os.getenv(ENV_LITELLM_API_BASE, DEFAULT_LITELLM_API_BASE),

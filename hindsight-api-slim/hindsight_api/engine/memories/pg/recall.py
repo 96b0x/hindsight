@@ -301,6 +301,112 @@ async def retrieve_semantic_bm25_combined_sql(
     return result_dict
 
 
+async def retrieve_raw_chunk_fts_sql(
+    conn,
+    query_text: str,
+    bank_id: str,
+    fact_types: list[str],
+    limit: int,
+    *,
+    tags: list[str] | None = None,
+    tags_match: TagsMatch = "any",
+    tag_groups: list[TagGroup] | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+) -> dict[str, list[RetrievalResult]]:
+    """Run native PostgreSQL full-text search over raw ``chunks.chunk_text`` joined to memory units.
+
+    Implements dual-track raw-chunk lexical recall (Memory Tax / Phase 4 P6) so exact tokens,
+    identifiers, or negated clauses lost during retain-time fact extraction still enter fusion.
+    """
+    result_by_ft: dict[str, list[RetrievalResult]] = {ft: [] for ft in fact_types}
+    if not fact_types or limit <= 0:
+        return result_by_ft
+    if getattr(conn, "backend_type", "postgresql") != "postgresql":
+        return result_by_ft
+
+    config = get_config()
+    raw_tokens = [tok for tok in tokenize_query(query_text) if tok.isalnum()]
+    if not raw_tokens:
+        return result_by_ft
+
+    dedup_tokens = list(dict.fromkeys(raw_tokens))
+    if config.bm25_max_query_terms > 0:
+        dedup_tokens = dedup_tokens[: config.bm25_max_query_terms]
+    or_query = " | ".join(dedup_tokens)
+    bm25_language = config.text_search_extension_native_language
+
+    cols = (
+        "id, text, context, event_date, occurred_start, occurred_end, mentioned_at, "
+        "fact_type, document_id, chunk_id, tags, metadata, proof_count"
+    )
+    chunks_table = fq_table("chunks")
+    mu_table = fq_table("memory_units")
+
+    # Parameter layout: $1=bank_id, $2=limit, $3=or_query, $4=fact_types, $5=outer_limit
+    tags_param_idx = 6
+    tags_clause = build_tags_where_clause_simple(tags, tags_param_idx, match=tags_match)
+    tag_groups_param_start = tags_param_idx + (1 if tags else 0)
+    built = build_tag_groups_where_clause(tag_groups, tag_groups_param_start)
+    groups_clause = built.sql
+    groups_params = built.params
+
+    next_idx = tag_groups_param_start + len(groups_params)
+    updated_range_clause = ""
+    updated_range_params: list[Any] = []
+    if created_after is not None:
+        updated_range_params.append(created_after)
+        updated_range_clause += f" AND updated_at > ${next_idx}"
+        next_idx += 1
+    if created_before is not None:
+        updated_range_params.append(created_before)
+        updated_range_clause += f" AND updated_at < ${next_idx}"
+        next_idx += 1
+
+    sql = (
+        f"WITH matched_chunks AS ("
+        f"    SELECT chunk_id,"
+        f"           ts_rank_cd(to_tsvector('{bm25_language}', chunk_text), to_tsquery('{bm25_language}', $3)) AS bm25_score"
+        f"    FROM {chunks_table}"
+        f"    WHERE bank_id = $1"
+        f"      AND to_tsvector('{bm25_language}', chunk_text) @@ to_tsquery('{bm25_language}', $3)"
+        f"    ORDER BY bm25_score DESC"
+        f"    LIMIT $2"
+        f") "
+        f"SELECT {cols},"
+        f"       NULL::float AS similarity,"
+        f"       mc.bm25_score AS bm25_score "
+        f"FROM {mu_table} "
+        f"JOIN matched_chunks mc ON mc.chunk_id = {mu_table}.chunk_id "
+        f"WHERE bank_id = $1"
+        f"  AND fact_type = ANY($4::text[])"
+        f"  {tags_clause}"
+        f"  {groups_clause}"
+        f"  {updated_range_clause} "
+        f"ORDER BY mc.bm25_score DESC, id "
+        f"LIMIT $5"
+    )
+    outer_limit = limit * max(1, len(fact_types))
+    params: list[Any] = [bank_id, limit, or_query, list(fact_types), outer_limit]
+    if tags:
+        params.append(tags)
+    params.extend(groups_params)
+    params.extend(updated_range_params)
+
+    try:
+        rows = await conn.fetch(sql, *params)
+    except Exception as exc:
+        logger.warning("Raw-chunk FTS query skipped (%s)", type(exc).__name__)
+        return result_by_ft
+
+    for r in rows:
+        row = dict(r)
+        ft = row.get("fact_type")
+        if ft in result_by_ft and len(result_by_ft[ft]) < limit:
+            result_by_ft[ft].append(RetrievalResult.from_db_row(row))
+    return result_by_ft
+
+
 # Temporal entry-point selection tuning.
 _TEMPORAL_POOL_SIZE = 60  # ANN candidates fetched per fact_type before coverage selection
 _TEMPORAL_ENTRY_POINTS = 10  # entry points kept per fact_type after coverage selection
