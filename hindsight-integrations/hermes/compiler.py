@@ -485,3 +485,99 @@ def compile_memory_context(
         "prefer current user input and canonical current sources.\n\n" + "\n\n".join(rendered_sections)
     )
     return CompiledMemoryContext(text, len(selected_seen), tuple(selected_order))
+
+
+_HEAD_QUERY_HINT_RE = re.compile(
+    r"\b(?:current(?:ly)?|active|status|latest|right\s+now|default|prefer(?:red|ence)?)\b|сейчас|текущ|статус",
+    re.IGNORECASE,
+)
+
+
+def render_structured_memory_context(
+    candidates: Sequence[MemoryCandidate],
+    chunks: Sequence[SourceChunk] = (),
+    *,
+    current_query: str = "",
+    intent: str | None = None,
+    max_selected: int = _MAX_SELECTED,
+    max_per_doc: int = 2,
+) -> CompiledMemoryContext | None:
+    """Zero-LLM single-hop compiler arranging reranked candidates into provenance sections."""
+    usable = [candidate for candidate in candidates if candidate.text.strip()]
+    if not usable:
+        return None
+
+    resolved_intent = (intent or ("head" if _HEAD_QUERY_HINT_RE.search(current_query or "") else "full")).lower()
+    cap = max(0, int(max_per_doc))
+    doc_counts: dict[str, int] = {}
+    selected: list[MemoryCandidate] = []
+    deferred: list[MemoryCandidate] = []
+
+    for candidate in usable:
+        doc_key = candidate.document_id.strip()
+        if cap > 0 and doc_key:
+            if doc_counts.get(doc_key, 0) >= cap:
+                deferred.append(candidate)
+                continue
+            doc_counts[doc_key] = doc_counts.get(doc_key, 0) + 1
+        selected.append(candidate)
+
+    ordered = [*selected, *deferred][: max(1, int(max_selected))]
+    if not ordered:
+        return None
+
+    current_state: list[MemoryCandidate] = []
+    prior_decisions: list[MemoryCandidate] = []
+    relevant_memory: list[MemoryCandidate] = []
+
+    for candidate in ordered:
+        status = str(candidate.metadata.get("status") or "").strip().lower()
+        doc_low = candidate.document_id.lower()
+        is_authoritative = (
+            status in {"current", "active"}
+            or doc_low.endswith(("memory.md", "user.md", "soul.md", "agents.md", "tools.md"))
+            or "/topics/" in doc_low
+            or doc_low.startswith("topics/")
+        )
+        is_stale_or_historical = status in {"historical", "superseded", "deprecated", "archived"}
+        if resolved_intent == "head" and is_authoritative and not is_stale_or_historical:
+            current_state.append(candidate)
+        elif is_stale_or_historical or candidate.memory_type in {"opinion", "experience"}:
+            prior_decisions.append(candidate)
+        else:
+            relevant_memory.append(candidate)
+
+    rendered_sections: list[str] = []
+    for title, bucket in (
+        ("Current state", current_state),
+        ("Relevant memory", relevant_memory),
+        ("Prior decisions and preferences", prior_decisions),
+    ):
+        if bucket:
+            rendered_sections.append(f"## {title}\n" + "\n".join(_evidence_line(item) for item in bucket))
+
+    selected_ids = {item.candidate_id for item in ordered}
+    deep_lines: list[str] = []
+    seen_sources: set[str] = set()
+    for item in ordered:
+        source = item.document_id or str(
+            item.metadata.get("source_path") or item.metadata.get("source") or item.metadata.get("uri") or ""
+        )
+        if source and source not in seen_sources:
+            seen_sources.add(source)
+            deep_lines.append(f"- [{item.candidate_id}] {source}")
+            if len(deep_lines) >= 8:
+                break
+    if deep_lines:
+        rendered_sections.append("## Deep sources available\n" + "\n".join(deep_lines))
+
+    if chunk_section := render_source_chunks(_select_chunks_for_candidates(usable, selected_ids, chunks)):
+        rendered_sections.append(chunk_section)
+
+    text = (
+        "# Current-turn Hindsight context\n"
+        "Retrieved evidence arranged in server rerank order (single-hop compiler). "
+        "It may be stale or conflicting; prefer current user input and canonical current sources.\n\n"
+        + "\n\n".join(rendered_sections)
+    )
+    return CompiledMemoryContext(text, len(ordered), tuple(item.candidate_id for item in ordered))

@@ -42,6 +42,7 @@ class ParallelRetrievalResult:
     bm25: list[RetrievalResult]
     graph: list[RetrievalResult]
     temporal: list[RetrievalResult] | None
+    chunk_bm25: list[RetrievalResult] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
     temporal_constraint: tuple | None = None  # (start_date, end_date)
     graph_timings: list[GraphRetrievalTimings] = field(
@@ -247,6 +248,7 @@ async def retrieve_all_fact_types_parallel(
             bm25=arms.bm25,
             graph=arms.graph,
             temporal=temporal_arm,
+            chunk_bm25=arms.chunk_bm25,
             # A store-owned recall returns every arm from ONE call, so there is no per-arm
             # split to report and these stay 0.0 -- they are "not measured", not "instant", and
             # reading them as instant is what sent an investigation looking for the missing time

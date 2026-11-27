@@ -275,6 +275,8 @@ If you need to switch from one extension to another:
 | `HINDSIGHT_API_TEXT_SEARCH_EXTENSION_PG_SEARCH_FUNCTION_SCHEMA` | Schema containing ParadeDB `pg_search` functions (`score`, `boolean`, `match`). Default is `paradedb`; set to `pgsearch` (or another valid identifier) on managed PostgreSQL distributions that install functions under a custom schema. | `paradedb` |
 | `HINDSIGHT_API_BM25_MAX_QUERY_TERMS` | Cap on the number of terms in the native PostgreSQL BM25 `tsquery`. Long queries OR-join every normalized token, and because native ranking has no IDF and re-ranks every match, an uncapped query over common terms can scan and rank a large fraction of the bank and time out. When the query exceeds the cap, the most **selective** terms are kept — those with the lowest tenant-wide document frequency, read for free from `pg_stats` (autovacuum-maintained, no reindex) — so a blunt truncation doesn't discard the high-signal terms. `0` restores the historical uncapped behavior; the cap bounds only the `native` backend (other BM25 backends receive the raw query and rank via their own index-native operators). | `16` |
 | `HINDSIGHT_API_BM25_SELECTIVE_TERMS` | When the cap above trims a query, whether to keep the most **selective** terms (lowest document frequency, from `pg_stats`) rather than the first N. `true` is strictly better for recall at no extra cost when stats exist; set `false` to opt out of the catalog read and cap by position. Ignored when the cap is `0`. | `true` |
+| `HINDSIGHT_API_ENABLE_RAW_CHUNK_FTS` | Add a 5th PostgreSQL FTS retrieval arm querying raw `chunks.chunk_text` before RRF fusion | `false` |
+| `HINDSIGHT_API_RAW_CHUNK_FTS_LIMIT` | Maximum candidates returned per fact type by raw-chunk FTS | `25` |
 | `HINDSIGHT_API_LLM_OUTPUT_LANGUAGE` | When set, forces every LLM-generated artifact (retain facts, consolidation observations, reflect responses) into this language. Free-form (e.g. `Spanish`, `Japanese`). | unset |
 
 Hindsight supports five backends for BM25 keyword retrieval:
@@ -1317,6 +1319,14 @@ The `llm-multicriteria` provider makes one structured LLM call per query over th
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_PRUNE_SUPERSEDED` | Drop explicitly superseded/spam IDs (`score=0.0`) before chunk hydration | `false` |
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_MAX_PER_DOCUMENT` | Soft top-N diversity cap per normalized document ID (`0` disables) | `2` |
 | `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_GROUP_BY_DOCUMENT` | Opt-in to cluster sibling fragments under document headers for token savings (`false` preserves incoming retrieval order) | `false` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_REASONING_EFFORT` | Reasoning effort level (`minimal`, `low`, `medium`, `high`) forwarded to compatible models | unset |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_SIZE` | Target shard size for TourRank round-robin parallel sharding (`0` disables sharding) | `0` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_SHARD_TOP_K` | Winners promoted per shard into the TourRank Finals call | `12` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_INTENT_MODE` | Intent-aware supersession scoping (`auto`, `head`, `full`, or `off`) | `auto` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_PROVIDER` | Optional fast Stage-1 reranker funnel (`typesafe`, `openrouter`, `cohere`; empty disables) | unset |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_MODEL` | Model ID for the optional Stage-1 funnel | unset |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_TOP_K` | Stage-1 candidates forwarded to Stage-2 LLM | `64` |
+| `HINDSIGHT_API_RERANKER_LLM_MULTICRITERIA_FUNNEL_SKIP_MARGIN` | Top-1 vs top-10 Stage-1 confidence margin to skip Stage-2 on simple queries (`0.0` disables) | `0.0` |
 | `HINDSIGHT_API_RERANKER_COHERE_API_KEY` | Cohere API key for reranking (falls back to `HINDSIGHT_API_COHERE_API_KEY`) | - |
 | `HINDSIGHT_API_RERANKER_COHERE_MODEL` | Cohere rerank model | `rerank-english-v3.0` |
 | `HINDSIGHT_API_RERANKER_COHERE_BASE_URL` | Custom base URL for any Cohere-compatible `/rerank` endpoint (Azure AI Foundry, Jina, Voyage, self-hosted BGE, etc.). When set, the `cohere` provider bypasses the Cohere SDK and calls the endpoint directly via HTTP. | - |

@@ -154,28 +154,23 @@ class PostgresMemories(MemoriesExtension):
         """
         import asyncio
 
+        from ...config import get_config
         from ..db_utils import acquire_with_retry
         from ..search.retrieval import get_default_graph_retriever
+        from .pg.recall import retrieve_raw_chunk_fts_sql
 
-        # `conn` is the connection pool: this store owns the per-arm orchestration and acquires its
-        # own connections from it (and runs the graph arm on it).
+        config = get_config()
         pool = conn
 
-        # graph_seed_min_similarity restricts which dense hits seed the graph arm; only the graph
-        # arm consumes the seeds, so it is resolved only when that arm runs. It does not affect the
-        # semantic/bm25 lists, so the dense+BM25 result is identical whether or not it is passed.
         graph_seed_min_similarity = None
         retriever = None
         if enable_graph:
-            from ...config import get_config
-
-            graph_seed_min_similarity = get_config().graph_seed_min_similarity
+            graph_seed_min_similarity = config.graph_seed_min_similarity
             # Resolving the retriever can lazily construct one, so only do it when the arm is on.
             retriever = get_default_graph_retriever()
 
-        # Semantic + BM25 (+ temporal) share ONE connection, exactly as before: the dense/keyword
-        # UNION runs first, then the temporal query on the same connection, which is then released
-        # before the graph arm opens its own connections.
+        # Semantic + BM25 (+ temporal + optional raw-chunk FTS) share ONE connection.
+        chunk_fts_by_ft: dict[str, list] = {ft: [] for ft in fact_types}
         async with acquire_with_retry(pool) as db_conn:
             semantic_bm25 = await self.search(
                 conn=db_conn,
@@ -194,6 +189,20 @@ class PostgresMemories(MemoriesExtension):
                 graph_seed_min_similarity=graph_seed_min_similarity,
                 enable_text_search=enable_text_search,
             )
+
+            if enable_text_search and config.enable_raw_chunk_fts and config.raw_chunk_fts_limit > 0:
+                chunk_fts_by_ft = await retrieve_raw_chunk_fts_sql(
+                    conn=db_conn,
+                    query_text=query_text,
+                    bank_id=bank_id,
+                    fact_types=fact_types,
+                    limit=min(limit, config.raw_chunk_fts_limit),
+                    tags=tags,
+                    tags_match=tags_match,
+                    tag_groups=tag_groups,
+                    created_after=created_after,
+                    created_before=created_before,
+                )
 
             temporal_by_ft: dict[str, list] = {}
             if temporal_window is not None:
@@ -248,6 +257,7 @@ class PostgresMemories(MemoriesExtension):
                 bm25=semantic_bm25[ft].bm25,
                 graph=graph_by_ft.get(ft, []),
                 temporal=temporal_by_ft.get(ft, []),
+                chunk_bm25=chunk_fts_by_ft.get(ft, []),
             )
             for ft in fact_types
         }
