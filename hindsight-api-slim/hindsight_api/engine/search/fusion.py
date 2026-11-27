@@ -73,7 +73,7 @@ def reciprocal_rank_fusion(result_lists: list[list[RetrievalResult]], k: int = 6
     all_retrievals: dict[str, RetrievalResult] = {}  # one merged copy per doc
     arm_scores: dict[str, ArmScores] = {}  # doc_id -> raw per-strategy scores across arms
 
-    source_names = ["semantic", "bm25", "graph", "temporal"]
+    source_names = ["semantic", "bm25", "graph", "temporal", "chunk_bm25"]
 
     for source_idx, results in enumerate(result_lists):
         source_name = source_names[source_idx] if source_idx < len(source_names) else f"source_{source_idx}"
@@ -148,7 +148,7 @@ def interleave_fusion(result_lists: list[list[RetrievalResult]]) -> list[MergedC
     downstream order-by-score sorts preserve the interleave order; ``source_ranks``
     mirrors the RRF bookkeeping (each doc's rank within every arm it appears in).
     """
-    source_names = ["semantic", "bm25", "graph", "temporal"]
+    source_names = ["semantic", "bm25", "graph", "temporal", "chunk_bm25"]
     source_ranks: dict[str, dict[str, int]] = {}
     all_retrievals: dict[str, RetrievalResult] = {}
     arm_scores: dict[str, ArmScores] = {}

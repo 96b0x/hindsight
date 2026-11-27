@@ -31,6 +31,19 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             description="Select original evidence using auxiliary.memory_context. Routing is configured in Hermes; failures use ranked evidence.",
         ),
         ProviderField(
+            key="context_compiler_mode",
+            label="Compiler mode",
+            kind=KIND_SELECT,
+            default="llm",
+            inline=True,
+            description="When context_compiler is enabled: 'llm' invokes auxiliary.memory_context, 'single_hop' renders provenance sections deterministically with zero extra LLM call, 'off' disables compilation.",
+            options=(
+                ProviderFieldOption("llm", "Auxiliary LLM", "Invoke auxiliary.memory_context side LLM"),
+                ProviderFieldOption("single_hop", "Single-hop", "Zero-LLM deterministic structured rendering"),
+                ProviderFieldOption("off", "Off", "Use raw ranked memory context"),
+            ),
+        ),
+        ProviderField(
             key="recall_include_chunks",
             label="Include source chunks",
             kind=KIND_BOOL,
