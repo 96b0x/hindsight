@@ -1,0 +1,2027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="spacesheep:math" content="off">
+  <title>Hindsight 96-Case Real-Corpus Retrieval Experiments</title>
+  <style>
+    :root {
+      --bg: #050507;
+      --slide-bg: #09090d;
+      --card: #10121a;
+      --card-elev: #141722;
+      --featured-bg: #0c192c;
+      --featured-line: #1d4ed8;
+      --ink: #f4f5f8;
+      --muted: #b6bac8;
+      --subtle: #8e94a8;
+      --line: #1f2330;
+      --line-strong: #2e3446;
+      --sky: #38bdf8;
+      --sky-bright: #7dd3fc;
+      --sky-fill: #0284c7;
+      --teal: #2dd4bf;
+      --teal-bright: #5eead4;
+      --teal-fill: #0d9488;
+      --teal-soft: #092220;
+      --teal-line: #115e59;
+      --slate-fill: #475569;
+      --slate-soft: #171b26;
+      --warn-ink: #fbbf24;
+      --warn-soft: #281f0b;
+      --warn-line: #78350f;
+      --rose-ink: #fb7185;
+      --rose-soft: #280d14;
+      --bar-track: #171a24;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+
+    .deck {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+      align-items: center;
+      width: 100%;
+      padding: 14px 16px 0;
+    }
+
+    .slide {
+      --w: min(calc(100vw - 32px), calc((100dvh - 138px) * 16 / 9), 1264px);
+      width: var(--w);
+      min-width: 0;
+      max-width: 100%;
+      aspect-ratio: 16 / 9;
+      padding: 1.3em 1.85em;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: calc(var(--w) * 0.0155);
+      line-height: 1.4;
+      background: var(--slide-bg);
+      color: var(--ink);
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.54em;
+    }
+
+    .slide.on { display: flex; }
+    .slide .notes { display: none; }
+
+    .s-head {
+      display: flex;
+      flex-direction: column;
+      gap: 0.18em;
+      min-width: 0;
+    }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.8em;
+      font-size: 0.68em;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--sky-bright);
+    }
+
+    .eyebrow-tag {
+      color: var(--subtle);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .slide h1, .slide h2 {
+      font-size: 1.48em;
+      font-weight: 760;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      margin: 0;
+      color: var(--ink);
+      text-wrap: balance;
+    }
+
+    .slide h1 { font-size: 1.62em; }
+
+    .lede {
+      margin: 0;
+      font-size: 0.8em;
+      line-height: 1.36;
+      color: var(--muted);
+      max-width: 92ch;
+    }
+
+    .s-body {
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.58em;
+    }
+
+    .s-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4em 1.2em;
+      padding-top: 0.4em;
+      border-top: 1px solid var(--line);
+      font-size: 0.68em;
+      color: var(--muted);
+      min-width: 0;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.7em;
+    }
+
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.72em;
+    }
+
+    .cards-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.76em;
+    }
+
+    .split-56-44 {
+      display: grid;
+      grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr);
+      gap: 0.78em;
+      align-items: stretch;
+    }
+
+    .split-42-58 {
+      display: grid;
+      grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+      gap: 0.78em;
+      align-items: stretch;
+    }
+
+    .card {
+      min-width: 0;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.68em 0.84em;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3em;
+    }
+
+    .card.featured {
+      background: var(--featured-bg);
+      border-color: var(--featured-line);
+    }
+
+    .card.teal-box {
+      background: var(--teal-soft);
+      border-color: var(--teal-line);
+    }
+
+    .card.warn-box {
+      background: var(--warn-soft);
+      border-color: var(--warn-line);
+    }
+
+    .card-kicker {
+      font-size: 0.65em;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+    }
+
+    .card.featured .card-kicker { color: var(--sky-bright); }
+    .card.teal-box .card-kicker { color: var(--teal-bright); }
+    .card.warn-box .card-kicker { color: var(--warn-ink); }
+
+    .card-title {
+      font-size: 0.88em;
+      font-weight: 720;
+      color: var(--ink);
+      line-height: 1.24;
+    }
+
+    .card-text {
+      margin: 0;
+      font-size: 0.74em;
+      line-height: 1.38;
+      color: var(--muted);
+    }
+
+    .kpi-num {
+      font-size: 1.8em;
+      font-weight: 800;
+      line-height: 1.06;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .card.featured .kpi-num { color: var(--sky-bright); }
+    .card.teal-box .kpi-num { color: var(--teal-bright); }
+    .card.warn-box .kpi-num { color: var(--warn-ink); }
+
+    .kpi-label {
+      font-size: 0.81em;
+      font-weight: 660;
+      color: var(--ink);
+    }
+
+    .kpi-delta {
+      margin: 0;
+      font-size: 0.71em;
+      line-height: 1.36;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .good-text { color: var(--teal-bright); font-weight: 700; }
+    .accent-text { color: var(--sky-bright); font-weight: 700; }
+    .warn-text { color: var(--warn-ink); font-weight: 700; }
+    .rose-text { color: var(--rose-ink); font-weight: 700; }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.42em;
+      align-items: center;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      max-width: 100%;
+      padding: 0.22em 0.54em;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      font-size: 0.7em;
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    .chip.accent {
+      background: var(--featured-bg);
+      border-color: var(--featured-line);
+      color: var(--sky-bright);
+    }
+
+    .chip.good {
+      background: var(--teal-soft);
+      border-color: var(--teal-line);
+      color: var(--teal-bright);
+    }
+
+    .chip.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-line);
+      color: var(--warn-ink);
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.72em;
+      font-size: 0.67em;
+      color: var(--muted);
+      align-items: center;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32em;
+    }
+
+    .swatch {
+      width: 0.78em;
+      height: 0.78em;
+      border-radius: 2px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .swatch.teal { background: var(--teal); }
+    .swatch.sky { background: var(--sky); }
+    .swatch.sky-mid { background: var(--sky-fill); }
+    .swatch.amber { background: #d97706; }
+    .swatch.slate { background: var(--slate-fill); }
+    .swatch.rose { background: var(--rose-ink); }
+
+    /* Bars */
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.34em;
+    }
+
+    .bar-header, .bar-row {
+      display: grid;
+      grid-template-columns: 12.8em minmax(0, 1fr) 4.4em 6.8em;
+      align-items: center;
+      gap: 0.48em;
+      font-size: 0.72em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-header-3, .bar-row-3 {
+      display: grid;
+      grid-template-columns: 12.2em minmax(0, 1fr) 7.8em;
+      align-items: center;
+      gap: 0.48em;
+      font-size: 0.72em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-header, .bar-header-3 {
+      padding-bottom: 0.18em;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .bar-header > span, .bar-header-3 > span {
+      font-size: 0.8em;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      white-space: nowrap;
+    }
+
+    .bar-name {
+      font-weight: 620;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-name.hi { color: var(--sky-bright); font-weight: 730; }
+    .bar-name.good { color: var(--teal-bright); font-weight: 730; }
+    .bar-name.warn { color: var(--warn-ink); font-weight: 700; }
+
+    .bar-track {
+      height: 0.98em;
+      background: var(--bar-track);
+      border-radius: 3px;
+      overflow: hidden;
+      display: flex;
+      align-items: stretch;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--slate-fill);
+      border-radius: 3px;
+    }
+
+    .bar-fill.sky { background: var(--sky); }
+    .bar-fill.sky-mid { background: var(--sky-fill); }
+    .bar-fill.teal { background: var(--teal); }
+    .bar-fill.teal-mid { background: var(--teal-fill); }
+    .bar-fill.amber { background: #d97706; }
+
+    .num-col {
+      text-align: right;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+
+    .num-col strong { color: var(--ink); font-weight: 740; }
+    .num-col.hi { color: var(--sky-bright); font-weight: 760; }
+    .num-col.good { color: var(--teal-bright); font-weight: 760; }
+    .num-col.warn { color: var(--warn-ink); font-weight: 740; }
+
+    /* Tables */
+    .table-wrap {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.68em;
+      font-variant-numeric: tabular-nums;
+      background: var(--card);
+      color: var(--ink);
+    }
+
+    table.compact { font-size: 0.61em; }
+
+    th, td {
+      padding: 0.36em 0.48em;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    table.compact th, table.compact td {
+      padding: 0.28em 0.42em;
+    }
+
+    th.num, td.num {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #0d0f16;
+      color: var(--subtle);
+      font-weight: 700;
+      font-size: 0.85em;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr.row-hi td { background: var(--featured-bg); }
+    tbody tr.row-teal td { background: var(--teal-soft); }
+
+    .badge {
+      display: inline-block;
+      padding: 0.08em 0.4em;
+      border-radius: 4px;
+      font-size: 0.86em;
+      font-weight: 740;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .badge.sky { background: var(--featured-bg); border: 1px solid var(--featured-line); color: var(--sky-bright); }
+    .badge.teal { background: var(--teal-soft); border: 1px solid var(--teal-line); color: var(--teal-bright); }
+    .badge.slate { background: var(--slate-soft); border: 1px solid var(--line-strong); color: var(--muted); }
+    .badge.warn { background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-ink); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: #161925;
+      border: 1px solid #24293a;
+      padding: 0.04em 0.26em;
+      border-radius: 3px;
+      color: #e2e8f0;
+    }
+
+    .diagram-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #07080c;
+    }
+
+    .compact-list {
+      margin: 0;
+      padding-left: 1.15em;
+      display: flex;
+      flex-direction: column;
+      gap: 0.26em;
+      font-size: 0.73em;
+      line-height: 1.38;
+      color: var(--muted);
+    }
+
+    .compact-list strong { color: var(--ink); }
+
+    .deck-nav {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+
+    .deck-nav button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .deck-nav button:hover:not(:disabled) { background: var(--card-elev); border-color: var(--sky); }
+    .deck-nav button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+    .deck-nav button:disabled { opacity: 0.35; cursor: default; }
+
+    .deck-count {
+      min-width: 5.2em;
+      text-align: center;
+      color: var(--muted);
+      font-size: 15px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .deck-notes {
+      max-width: 74ch;
+      margin: 0 auto;
+      padding: 0 16px 24px;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.55;
+    }
+
+    .deck-notes:not(:empty)::before {
+      content: "Speaker notes · ";
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .deck.presenting {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      padding: 0;
+      background: #000000;
+    }
+
+    .deck.presenting .slide {
+      --w: min(100vw, calc(100dvh * 16 / 9));
+      aspect-ratio: 16 / 9;
+      min-height: 0;
+      font-size: calc(var(--w) * 0.0155);
+      border: 0;
+      border-radius: 0;
+    }
+
+    @media (max-width: 720px) {
+      .deck { padding: 10px 12px 0; }
+      .slide {
+        width: 100%;
+        aspect-ratio: auto;
+        min-height: 56dvh;
+        overflow: visible;
+        font-size: 16px;
+        padding: 18px 15px;
+        justify-content: flex-start;
+        gap: 14px;
+      }
+      .slide h1, .slide h2 { font-size: clamp(20px, 5.4vw, 25px); }
+      .kpi-grid, .cards-3, .cards-2, .split-56-44, .split-42-58 {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .kpi-num { font-size: 28px; }
+      .bar-header, .bar-header-3 { display: none; }
+      .bar-row, .bar-row-3 {
+        grid-template-columns: 1fr;
+        gap: 4px;
+        padding-bottom: 7px;
+        border-bottom: 1px solid var(--line);
+      }
+      .num-col {
+        text-align: left;
+        display: inline;
+        font-size: 13.5px;
+        margin-right: 10px;
+      }
+      .eyebrow { flex-direction: column; align-items: flex-start; gap: 2px; }
+    }
+
+    @media print {
+      .deck { display: block; padding: 0; }
+      .slide { display: flex !important; break-after: page; border: 0; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck" aria-label="Slides" aria-roledescription="slide deck">
+
+    <!-- SLIDE 1: TITLE & HEADLINE KPIS -->
+    <section class="slide" data-ss-id="s-01">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>Hindsight · 96-Case Real-Corpus Retrieval Experiments</span>
+          <span class="eyebrow-tag">22 Arms · Frozen 986-Doc Snapshot · Blind 8k Judge</span>
+        </div>
+        <h1>Pre-rerank raw-chunk hydration jumps 8k completeness +6.7pp (zero regressions) at half the cost</h1>
+        <p class="lede">Replacing our saturated 32-case benchmark (<code>29/32 = 90.6%</code>) with 96 source-anchored real agent memory cases reveals stark performance gaps—and validates <strong>Exp 1a (Raw500)</strong>, <strong>Combo 1 (Raw500 + SetR)</strong>, and <strong>Combo 2 (EKA + Raw500)</strong> across 3 Flash models + <code>jev-1.14</code>.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="kpi-grid">
+          <div class="card teal-box">
+            <span class="card-kicker">Best Single Upgrade · Exp 1a</span>
+            <div class="kpi-num">66.3%</div>
+            <div class="kpi-label">8k Complete (<code>glm-5.3-flash</code>)</div>
+            <p class="kpi-delta"><span class="good-text">+6.7pp vs baselines</span> · <strong>+6 rescued / 0 regressed</strong> (95% CI +2.25..+11.24pp) · 16k = <strong>68.5%</strong></p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Stage-1 Funnel Economics</span>
+            <div class="kpi-num">-52%</div>
+            <div class="kpi-label">Cost Drop (<code>$3.44/1k</code>)</div>
+            <p class="kpi-delta"><span class="accent-text">2.09s p50</span> (DeepSeek <strong>1.49s</strong> / $3.37) vs $7.15 GLM base · <code>Source@1 = 56.2%</code> · <strong>0</strong> fallbacks</p>
+          </div>
+          <div class="card teal-box">
+            <span class="card-kicker">Safe Abstention · Combo 1</span>
+            <div class="kpi-num">1.00 / 1.00</div>
+            <div class="kpi-label">Abstention Recall / Precision</div>
+            <p class="kpi-delta"><span class="good-text">7/7 negative traps caught</span> · <strong>0.0%</strong> false abstentions on 89 positive cases · $3.51/1k</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Blinded 8k Answer Judge (n=37)</span>
+            <div class="kpi-num">89.2%</div>
+            <div class="kpi-label">Pass Rate (<code>Combo 2 EKA+Raw</code>)</div>
+            <p class="kpi-delta"><span class="accent-text">+8.1pp vs baseline</span> (81.1%) · Exp 1a = <strong>86.5%</strong> · Peak <strong>60.7%</strong> 4k recall (+13.5pp)</p>
+          </div>
+        </div>
+
+        <div class="chip-row">
+          <span class="chip good">Winner (Quality + Speed + Cost): exp1a-raw500-glm-low</span>
+          <span class="chip good">Winner (Abstention Safety): combo1-fixed500-setr-glm-low</span>
+          <span class="chip accent">Winner (Peak 4k &amp; Causal): combo2-eka-fixed500-luna/glm</span>
+          <span class="chip warn">Previous work saved: upgrade/20261112 pushed · Experiments on exp/real96-retrieval-experiments (42 tests ✓)</span>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Models: <code>gpt-6-luna (low)</code> · <code>glm-5.3-flash (low)</code> · <code>deepseek-v4.1-flash (none)</code> · <code>typesafe/jev-1.14</code></span>
+        <span>Use ← → keys, swipe, or ▶ Present · 1 / 14</span>
+      </footer>
+
+      <aside class="notes">Our 96-case real-corpus suite broke the old 29/32 ceiling and proved pre-rerank 500-char raw hydration inside a tie-aware jev-1.14 funnel delivers +6.7pp 8k completeness with zero regressions at -52% cost.</aside>
+    </section>
+
+    <!-- SLIDE 2: WHY UPGRADE DEFAULT HINDSIGHT? -->
+    <section class="slide" data-ss-id="s-02">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>01 · Why Change Default Hindsight?</span>
+          <span class="eyebrow-tag">Out-of-the-Box Minimal Setup → Our Current Version</span>
+        </div>
+        <h2>Why make these changes? 3× more complete answers &amp; 2× better #1 accuracy for 0.34¢/search</h2>
+        <p class="lede">Out-of-the-box minimal Hindsight returns only 1-line extracted summaries without smart reranking — missing key details on <strong>nearly 4 in 5</strong> hard real questions. Each upgrade layer closes a concrete blind spot.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="card">
+          <svg class="diagram-svg" viewBox="0 0 920 180" role="img" aria-label="Five-stage step-up bar chart comparing Minimal Stock Hindsight RRF without chunks at 21.4% complete and 27% rank-1, Minimal plus Source Chunks at 41.6%, Stock jev reranker plus chunks at 55.1%, Prior LLM Reranker at 59.6% and 48.3% rank-1, and our New Raw500 Funnel at 66.3% complete and 56.2% rank-1.">
+            <text x="14" y="18" fill="#f4f5f8" font-size="11.2" font-weight="700">How Each Upgrade Layer Stacks Up (96 Real Memory Questions)</text>
+            <text x="906" y="18" fill="#8e94a8" font-size="9.5" text-anchor="end">Top bar = Complete Answers (8k) · Thin bar = Right Source #1</text>
+
+            <!-- Gridlines (0% = 256, 100% = 616, scale = 3.6px per %) -->
+            <line x1="256" y1="26" x2="256" y2="162" stroke="#2e3446" stroke-width="1"/>
+            <line x1="346" y1="26" x2="346" y2="162" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+            <line x1="436" y1="26" x2="436" y2="162" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+            <line x1="526" y1="26" x2="526" y2="162" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+            <line x1="616" y1="26" x2="616" y2="162" stroke="#1f2330" stroke-width="1"/>
+
+            <!-- Row 1: Minimal Stock -->
+            <text x="246" y="40" fill="#b6bac8" font-size="10" text-anchor="end">1. Minimal Stock (RRF, no chunks)</text>
+            <rect x="256" y="31" width="360" height="8" rx="2" fill="#171a24"/>
+            <rect x="256" y="31" width="77" height="8" rx="2" fill="#64748b"/>
+            <rect x="256" y="41" width="360" height="5" rx="2" fill="#171a24"/>
+            <rect x="256" y="41" width="97" height="5" rx="2" fill="#94a3b8"/>
+            <text x="626" y="40" fill="#f4f5f8" font-size="9.8" font-weight="600">21.4% · #1: 27%</text>
+            <text x="742" y="40" fill="#8e94a8" font-size="9.5">$0 · misses exact details</text>
+
+            <!-- Row 2: Minimal + Source Chunks -->
+            <text x="246" y="66" fill="#b6bac8" font-size="10" text-anchor="end">2. Minimal + Source Chunks</text>
+            <rect x="256" y="57" width="360" height="8" rx="2" fill="#171a24"/>
+            <rect x="256" y="57" width="150" height="8" rx="2" fill="#475569"/>
+            <rect x="256" y="67" width="360" height="5" rx="2" fill="#171a24"/>
+            <rect x="256" y="67" width="97" height="5" rx="2" fill="#94a3b8"/>
+            <text x="626" y="66" fill="#f4f5f8" font-size="9.8" font-weight="600">41.6% · #1: 27%</text>
+            <text x="742" y="66" fill="#b6bac8" font-size="9.5">$0 · +20pp (text back)</text>
+
+            <!-- Row 3: Stock Reranker + Chunks (jev) -->
+            <text x="246" y="92" fill="#b6bac8" font-size="10" text-anchor="end">3. Stock Reranker + Chunks (jev)</text>
+            <rect x="256" y="83" width="360" height="8" rx="2" fill="#171a24"/>
+            <rect x="256" y="83" width="198" height="8" rx="2" fill="#0284c7"/>
+            <rect x="256" y="93" width="360" height="5" rx="2" fill="#171a24"/>
+            <rect x="256" y="93" width="97" height="5" rx="2" fill="#fbbf24"/>
+            <text x="626" y="92" fill="#7dd3fc" font-size="9.8" font-weight="600">55.1% · #1: 27%</text>
+            <text x="742" y="92" fill="#b6bac8" font-size="9.5">$2.24 · ties hurt #1</text>
+
+            <!-- Row 4: Prior LLM Reranker (v1) -->
+            <text x="246" y="118" fill="#7dd3fc" font-size="10" font-weight="600" text-anchor="end">4. Prior LLM Reranker (v1)</text>
+            <rect x="256" y="109" width="360" height="8" rx="2" fill="#171a24"/>
+            <rect x="256" y="109" width="215" height="8" rx="2" fill="#38bdf8"/>
+            <rect x="256" y="119" width="360" height="5" rx="2" fill="#171a24"/>
+            <rect x="256" y="119" width="174" height="5" rx="2" fill="#fbbf24"/>
+            <text x="626" y="118" fill="#7dd3fc" font-size="9.8" font-weight="600">59.6% · #1: 48%</text>
+            <text x="742" y="118" fill="#b6bac8" font-size="9.5">$4.67–7.15 · slower</text>
+
+            <!-- Row 5: Highlighted New Raw500 Funnel -->
+            <rect x="8" y="131" width="904" height="27" rx="4" fill="#092220" stroke="#115e59"/>
+            <text x="246" y="145" fill="#5eead4" font-size="10.2" font-weight="700" text-anchor="end">5. New Raw500 Funnel (Ours)</text>
+            <rect x="256" y="136" width="360" height="8" rx="2" fill="#171a24"/>
+            <rect x="256" y="136" width="239" height="8" rx="2" fill="#2dd4bf"/>
+            <rect x="256" y="146" width="360" height="5" rx="2" fill="#171a24"/>
+            <rect x="256" y="146" width="202" height="5" rx="2" fill="#fbbf24"/>
+            <text x="626" y="145" fill="#5eead4" font-size="9.8" font-weight="700">66.3% · #1: 56%</text>
+            <text x="742" y="145" fill="#5eead4" font-size="9.5" font-weight="700">$3.44 · 3.1× vs stock</text>
+
+            <!-- Axis ticks -->
+            <text x="256" y="174" fill="#8e94a8" font-size="9" text-anchor="middle">0%</text>
+            <text x="346" y="174" fill="#8e94a8" font-size="9" text-anchor="middle">25%</text>
+            <text x="436" y="174" fill="#8e94a8" font-size="9" text-anchor="middle">50%</text>
+            <text x="526" y="174" fill="#8e94a8" font-size="9" text-anchor="middle">75%</text>
+            <text x="616" y="174" fill="#8e94a8" font-size="9" text-anchor="middle">100%</text>
+          </svg>
+        </div>
+
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">1 · Fixes Extraction Loss</span>
+            <div class="card-title">From 1 in 5 to 2 in 3 Complete</div>
+            <p class="card-text">Hermes's minimal default (<code>recall_include_chunks=false</code>) hides original notes behind 1-line summaries, losing exact numbers &amp; steps (<strong>21.4%</strong> complete on Real96). Adding source chunks + reading 500-char paragraphs during ranking hits <strong>66.3%</strong> at 8k and <strong>68.5%</strong> at 16k (<strong>3.1×–3.2×</strong> minimal stock).</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">2 · Unlocks Reasoning</span>
+            <div class="card-title">Beats Stock Filters on Hard Logic</div>
+            <p class="card-text">On public tests, minimal RRF passes only <strong>8 / 19</strong> capability checks (<strong>0/4</strong> dates, <strong>0/2</strong> languages) &amp; <strong>34%</strong> BEIR #1; stock Cohere reaches <strong>13 / 19</strong> (<strong>0/3</strong> multi-hop). Our LLM ranking sweeps <strong>19 / 19 (100%)</strong> and hits <strong>90%</strong> BEIR #1.</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">3 · Real-World Payoff</span>
+            <div class="card-title">Big Wins for ~0.34¢ a Search</div>
+            <p class="card-text">Compared with minimal RRF + chunks on Real96, <strong>"why?"</strong> (causal) jumps <strong>43% → 86%</strong> (<strong>93%</strong> Deep), <strong>"what's latest?"</strong> (temporal) <strong>57% → 86%</strong>, <strong>"what's open?"</strong> (status) <strong>31% → 50%</strong>, and top-3 accuracy <strong>45% → 75%</strong> — roughly 300 searches per $1.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Minimal stock = RRF (no reranker) + recall_include_chunks=false (Hermes default) · Public = 19 Capabilities + 50 BEIR SciFact</span>
+        <span>2 / 14</span>
+      </footer>
+
+      <aside class="notes">Out-of-the-box minimal Hindsight leaves too much behind: RRF without chunks gets only 21.4% complete answers on real queries and fails date and multi-hop reasoning. Restoring chunks, adding LLM reranking, and reading 500-char raw excerpts triples completeness (66.3%) and doubles #1 source accuracy (56.2%) for roughly 0.34 cents per search.</aside>
+    </section>
+
+    <!-- SLIDE 3: PLAIN-ENGLISH OVERVIEW (PREVIOUS LLM VS NEW) -->
+    <section class="slide" data-ss-id="s-03">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>02 · Latest Upgrade in Plain English</span>
+          <span class="eyebrow-tag">Previous LLM Reranker (v1) vs. New Funnel · Zero Jargon</span>
+        </div>
+        <h2>Better answers, right note first, faster responses — for half the cost</h2>
+        <p class="lede"><strong>The simple idea:</strong> Instead of skimming 300 tiny one-line summaries, the new version quickly narrows to ~36 candidates and reads a short paragraph from each original note before picking the best ones.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="card">
+          <svg class="diagram-svg" viewBox="0 0 920 156" role="img" aria-label="Plain-English comparison across 4 panels: Better Answers goes from 81% to 87% or 89%, Right Note Ranked #1 rises from 46-48% to 56%, Typical Cost and Speed drops from $7.15 and 3.7s to $3.44 and 2.1s, and Missing-Info Trap Catching jumps from 0/7 to 7/7 in Safe Mode.">
+            <text x="14" y="19" fill="#f4f5f8" font-size="11.2" font-weight="700">At a Glance: Old Version vs. New Version (96 Real Memory Questions)</text>
+            <text x="906" y="19" fill="#8e94a8" font-size="9.5" text-anchor="end">Slate/Red = Old Version · Teal/Blue = New Version</text>
+
+            <!-- Panel 1 -->
+            <rect x="14" y="30" width="220" height="116" rx="5" fill="#092220" stroke="#115e59"/>
+            <text x="26" y="48" fill="#5eead4" font-size="10.8" font-weight="700">1. Better Answers</text>
+            <text x="26" y="62" fill="#b6bac8" font-size="9.2">Blind pass rate (n=37)</text>
+            <text x="26" y="78" fill="#b6bac8" font-size="9.3">Old version</text>
+            <text x="222" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">81%</text>
+            <rect x="26" y="83" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="26" y="83" width="159" height="7" rx="2" fill="#475569"/>
+            <text x="26" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">New (Std / Deep)</text>
+            <text x="222" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">87% / 89%</text>
+            <rect x="26" y="108" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="26" y="108" width="175" height="7" rx="2" fill="#0d9488"/>
+            <rect x="26" y="108" width="170" height="7" rx="2" fill="#2dd4bf"/>
+            <text x="26" y="135" fill="#b6bac8" font-size="8.7">Recall: 60% → 66% (+6 fixed, 0 broken)</text>
+
+            <!-- Panel 2 -->
+            <rect x="238" y="30" width="220" height="116" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
+            <text x="250" y="48" fill="#7dd3fc" font-size="10.8" font-weight="700">2. Right Note Ranked #1</text>
+            <text x="250" y="62" fill="#b6bac8" font-size="9.2">Best source put in the #1 spot</text>
+            <text x="250" y="78" fill="#b6bac8" font-size="9.3">Old version</text>
+            <text x="446" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">46–48%</text>
+            <rect x="250" y="83" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="250" y="83" width="94" height="7" rx="2" fill="#475569"/>
+            <text x="250" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">New version</text>
+            <text x="446" y="103" fill="#7dd3fc" font-size="9.3" font-weight="700" text-anchor="end">56%</text>
+            <rect x="250" y="108" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="250" y="108" width="110" height="7" rx="2" fill="#38bdf8"/>
+            <text x="250" y="135" fill="#b6bac8" font-size="8.7">Top-3 hit rate: 64–67% → 75% (3 in 4)</text>
+
+            <!-- Panel 3 -->
+            <rect x="462" y="30" width="220" height="116" rx="5" fill="#092220" stroke="#115e59"/>
+            <text x="474" y="48" fill="#5eead4" font-size="10.8" font-weight="700">3. Faster &amp; Half the Cost</text>
+            <text x="474" y="62" fill="#b6bac8" font-size="9.2">Typical wait &amp; cost per 1k searches</text>
+            <text x="474" y="78" fill="#b6bac8" font-size="9.3">Old GLM (3.7s)</text>
+            <text x="670" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">$7.15 / 1k</text>
+            <rect x="474" y="83" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="474" y="83" width="196" height="7" rx="2" fill="#475569"/>
+            <text x="474" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">New (2.1s · Fast 1.5s)</text>
+            <text x="670" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">$3.44 / 1k</text>
+            <rect x="474" y="108" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="474" y="108" width="94" height="7" rx="2" fill="#2dd4bf"/>
+            <text x="474" y="135" fill="#b6bac8" font-size="8.7">52% cheaper vs GLM (26% vs Luna)</text>
+
+            <!-- Panel 4 -->
+            <rect x="686" y="30" width="220" height="116" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
+            <text x="698" y="48" fill="#7dd3fc" font-size="10.8" font-weight="700">4. Honest "I Don't Know"</text>
+            <text x="698" y="62" fill="#b6bac8" font-size="9.2">Missing-info trap questions (7 total)</text>
+            <text x="698" y="78" fill="#b6bac8" font-size="9.3">Old version (guessed)</text>
+            <text x="894" y="78" fill="#fb7185" font-size="9.3" font-weight="700" text-anchor="end">0 / 7 (0%)</text>
+            <rect x="698" y="83" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="698" y="83" width="6" height="7" rx="2" fill="#fb7185"/>
+            <text x="698" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">New Safe Mode</text>
+            <text x="894" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">7 / 7 (100%)</text>
+            <rect x="698" y="108" width="196" height="7" rx="2" fill="#171a24"/>
+            <rect x="698" y="108" width="196" height="7" rx="2" fill="#2dd4bf"/>
+            <text x="698" y="135" fill="#b6bac8" font-size="8.7">0 false refusals on 89 real questions</text>
+          </svg>
+        </div>
+
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">Recommended Default</span>
+            <div class="card-title">Better, Faster &amp; Half the Cost</div>
+            <p class="card-text">Instead of judging from 1-line summaries alone, the model sees a short paragraph from each top candidate. That fixes <strong>6 hard questions</strong> with <strong>zero regressions</strong>, puts the right source #1 <strong>56%</strong> of the time, runs in <strong>2.1s</strong> (<strong>1.5s</strong> on fast mode), and cuts cost from <strong>$7.15 → $3.44</strong> per 1k searches.</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Optional · Safe Mode</span>
+            <div class="card-title">Knows When to Say "I Don't Know"</div>
+            <p class="card-text">Previously, the system <strong>never admitted</strong> when an answer wasn't in memory (<strong>0 / 7</strong> traps caught). With Safe Mode switched on, it cleanly catches all <strong>7 / 7</strong> missing-info traps with <strong>0% false alarms</strong> across 89 answerable questions (<strong>$3.51 / 1k</strong>).</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Optional · Deep Search</span>
+            <div class="card-title">Extra Step for Hard Questions</div>
+            <p class="card-text">When a question connects separate notes or needs a tiny answer budget, a follow-up search pass lifts blind answer pass rate to <strong>89%</strong> (vs <strong>81%</strong> old) and short-budget recall to <strong>61%</strong> (<strong>+14pp</strong>), trading extra wait time on tough multi-hop questions.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Plain-English summary of Real96 benchmark (96 real memory queries, 22 configs, blind 8k grading)</span>
+        <span>3 / 14</span>
+      </footer>
+
+      <aside class="notes">In plain words, reading a short paragraph from real notes instead of 300 one-line summaries delivers better answers, puts the right note first more often, runs nearly twice as fast, and costs half as much — plus optional Safe Mode catches missing-info traps cleanly.</aside>
+    </section>
+
+    <!-- SLIDE 4: BREAKING THE 29/32 CEILING -->
+    <section class="slide" data-ss-id="s-04">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>03 · Why We Expanded the Benchmark</span>
+          <span class="eyebrow-tag">Prior 32-Case Suite vs. New 96-Case Real Corpus + Budget Sweeps</span>
+        </div>
+        <h2>29/32 at 16k hid a +28.1pp Rank-1 gap; 96 cases + 4k/8k/16k sweeps restore real resolution</h2>
+        <p class="lede">With only 32 cases (2 cross-topic, 1 negative) evaluated at generous <code>k=10 · 16k</code> hydration, <code>jev-standalone</code> tied <code>Luna</code> and <code>GLM</code> at <code>90.6%</code>. Scaling to 96 source-anchored cases spreads baselines across a wide, non-saturated range.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-56-44">
+          <div class="card">
+            <span class="card-kicker">Same Baselines: Saturated v0 (n=32) vs. Granular Real96 (n=96)</span>
+            <svg class="diagram-svg" viewBox="0 0 565 245" role="img" aria-label="Comparison showing old 32-case Complete@10 tying jev, Luna, and GLM at 90.6%, while new 96-case baselines separate clearly across Source@1 (27.0% to 48.3%) and 4k/8k/16k hydration budgets.">
+              <text x="16" y="22" fill="#7dd3fc" font-size="11.5" font-weight="700">OLD v0 (n=32, 16k @ k=10): Saturated Ceiling</text>
+              <line x1="175" y1="32" x2="175" y2="92" stroke="#1f2330" stroke-width="1"/>
+              <line x1="310" y1="32" x2="310" y2="92" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+              <line x1="445" y1="32" x2="445" y2="92" stroke="#2e3446" stroke-width="1"/>
+
+              <text x="167" y="48" fill="#b6bac8" font-size="10.5" text-anchor="end">jev-1.14 (Src@1 46.9%)</text>
+              <rect x="175" y="37" width="245" height="14" rx="2" fill="#475569"/>
+              <text x="428" y="48" fill="#f4f5f8" font-size="10.5" font-weight="700">90.6% (29/32)</text>
+
+              <text x="167" y="68" fill="#b6bac8" font-size="10.5" text-anchor="end">Luna c300 (Src@1 65.6%)</text>
+              <rect x="175" y="57" width="245" height="14" rx="2" fill="#0284c7"/>
+              <text x="428" y="68" fill="#7dd3fc" font-size="10.5" font-weight="700">90.6% (29/32)</text>
+
+              <text x="167" y="88" fill="#b6bac8" font-size="10.5" text-anchor="end">GLM c300 (Src@1 75.0%)</text>
+              <rect x="175" y="77" width="245" height="14" rx="2" fill="#2dd4bf"/>
+              <text x="428" y="88" fill="#5eead4" font-size="10.5" font-weight="700">90.6% (29/32)</text>
+
+              <line x1="16" y1="106" x2="548" y2="106" stroke="#1f2330" stroke-width="1"/>
+
+              <text x="16" y="126" fill="#5eead4" font-size="11.5" font-weight="700">NEW Real96 (n=96 · 89 pos + 7 neg traps): Clear Dynamic Range</text>
+              <text x="175" y="140" fill="#8e94a8" font-size="9.5" text-anchor="middle">0%</text>
+              <text x="310" y="140" fill="#8e94a8" font-size="9.5" text-anchor="middle">50%</text>
+              <text x="445" y="140" fill="#8e94a8" font-size="9.5" text-anchor="middle">100%</text>
+
+              <text x="167" y="159" fill="#b6bac8" font-size="10.2" text-anchor="end">jev-standalone (8k / Src@1)</text>
+              <rect x="175" y="147" width="149" height="9" rx="2" fill="#475569"/>
+              <rect x="175" y="158" width="73" height="7" rx="2" fill="#fbbf24"/>
+              <text x="332" y="160" fill="#b6bac8" font-size="10">55.1% 8k · <tspan fill="#fbbf24" font-weight="700">27.0% S1</tspan></text>
+
+              <text x="167" y="185" fill="#b6bac8" font-size="10.2" text-anchor="end">DeepSeek c300 (8k / Src@1)</text>
+              <rect x="175" y="173" width="155" height="9" rx="2" fill="#0284c7"/>
+              <rect x="175" y="184" width="115" height="7" rx="2" fill="#fbbf24"/>
+              <text x="338" y="186" fill="#b6bac8" font-size="10">57.3% 8k · <tspan fill="#fbbf24" font-weight="700">42.7% S1</tspan></text>
+
+              <text x="167" y="211" fill="#f4f5f8" font-size="10.2" font-weight="700" text-anchor="end">Luna c300 (8k / Src@1)</text>
+              <rect x="175" y="199" width="161" height="9" rx="2" fill="#38bdf8"/>
+              <rect x="175" y="210" width="130" height="7" rx="2" fill="#fbbf24"/>
+              <text x="344" y="212" fill="#7dd3fc" font-size="10" font-weight="700">59.6% 8k · <tspan fill="#fbbf24">48.3% S1</tspan></text>
+
+              <text x="167" y="234" fill="#8e94a8" font-size="9.5" text-anchor="end">All baselines Neg Abstain</text>
+              <rect x="175" y="226" width="6" height="8" rx="1" fill="#fb7185"/>
+              <text x="189" y="234" fill="#fb7185" font-size="10" font-weight="700">0.0% (0/7 negative traps abstained)</text>
+            </svg>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">Stratified 96-Case Breakdown (Frozen Pool Recall@300 = 85/89 · 95.5%)</span>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th class="num">Old v0</th>
+                    <th class="num">Real96</th>
+                    <th>What Changed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>exact_fact</code></td><td class="num">8</td><td class="num"><strong>16</strong></td><td>Multi-part 3–5 fact precision</td></tr>
+                  <tr><td><code>status</code></td><td class="num">5</td><td class="num"><strong>16</strong></td><td>Active project state &amp; priorities</td></tr>
+                  <tr><td><code>temporal</code></td><td class="num">4</td><td class="num"><strong>14</strong></td><td>Superseded vs current + stale traps</td></tr>
+                  <tr><td><code>causal</code></td><td class="num">6</td><td class="num"><strong>14</strong></td><td>Trade-offs &amp; architecture rationale</td></tr>
+                  <tr class="row-hi"><td><code>cross_topic</code></td><td class="num">2</td><td class="num"><strong>14</strong></td><td>12 strictly multi-doc (both required)</td></tr>
+                  <tr><td><code>preference</code></td><td class="num">4</td><td class="num"><strong>8</strong></td><td>Concise style &amp; workflow defaults</td></tr>
+                  <tr><td><code>multilingual</code></td><td class="num">2</td><td class="num"><strong>6</strong></td><td>EN / RU / JA cross-lingual queries</td></tr>
+                  <tr class="row-teal"><td><code>negative</code></td><td class="num">1</td><td class="num"><strong>8</strong></td><td>7 verified absent-knowledge traps</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="card-text">Tight <strong>4k / 8k</strong> char sweeps force true top-3 ranking instead of masking misses inside 16k chunk dumps.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>32 unchanged v0 cases + 64 newly authored &amp; anchor-validated cases from the same 986-file snapshot</span>
+        <span>4 / 14</span>
+      </footer>
+
+      <aside class="notes">Prior v0 topped out at 29/32 across three very different rankers. Expanding to 96 cases with multi-doc synthesis, absent-evidence traps, and 4k/8k budget sweeps immediately exposes real separation.</aside>
+    </section>
+
+    <!-- SLIDE 5: ARCHITECTURE EVOLUTION -->
+    <section class="slide" data-ss-id="s-05">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>04 · Architecture Evolution</span>
+          <span class="eyebrow-tag">Prior Baseline (c300 / unweighted jev→64) vs. 3 Orthogonal Retrieval Bets</span>
+        </div>
+        <h2>Attacking three bottlenecks at once: Pool misses, lossy 1-line facts, and redundant ranking</h2>
+        <p class="lede">On <code>v0</code>, raw <code>jev-1.14 → 64</code> lost 1–2 tied cases because quantized scores (<code>1.0 / 0.5 / 0.0</code>) clipped candidates before RRF tie-breaking—while Stage-2 LLMs only ever saw 1-line extracted facts instead of raw markdown context.</p>
+      </header>
+
+      <div class="s-body">
+        <svg class="diagram-svg" viewBox="0 0 960 220" role="img" aria-label="Pipeline diagram comparing prior baseline against 3 new experiments: Exp 3 EKA Probe-Grounded Hop-2 expands the pool when needed; Exp 1a/1b tie-aware jev-1.14 cuts to 36-48 and hydrates 500-char or adaptive 250-900-char raw source windows before Stage 2; Exp 2 SetR decomposes sub-needs for complementary selection and abstention.">
+          <!-- Row 1: Previous -->
+          <text x="18" y="24" fill="#8e94a8" font-size="11" font-weight="700" letter-spacing="0.06em">PRIOR PHASES 1–4 BASELINE</text>
+          <rect x="18" y="34" width="175" height="46" rx="5" fill="#10121a" stroke="#2e3446"/>
+          <text x="105" y="54" fill="#f4f5f8" font-size="11.5" font-weight="700" text-anchor="middle">1-Shot RRF Pool (300)</text>
+          <text x="105" y="70" fill="#8e94a8" font-size="10" text-anchor="middle">Missed multi-hop stays missed</text>
+
+          <line x1="193" y1="57" x2="225" y2="57" stroke="#475569" stroke-width="2"/>
+          <polygon points="225,52 233,57 225,62" fill="#475569"/>
+
+          <rect x="233" y="34" width="215" height="46" rx="5" fill="#10121a" stroke="#2e3446"/>
+          <text x="340" y="54" fill="#f4f5f8" font-size="11.5" font-weight="700" text-anchor="middle">Raw jev→64 (or full c300)</text>
+          <text x="340" y="70" fill="#fbbf24" font-size="10" text-anchor="middle">Quantized 0.5 ties drop gold</text>
+
+          <line x1="448" y1="57" x2="480" y2="57" stroke="#475569" stroke-width="2"/>
+          <polygon points="480,52 488,57 480,62" fill="#475569"/>
+
+          <rect x="488" y="34" width="225" height="46" rx="5" fill="#10121a" stroke="#2e3446"/>
+          <text x="600" y="54" fill="#f4f5f8" font-size="11.5" font-weight="700" text-anchor="middle">Stage-2 Reads Derived Facts</text>
+          <text x="600" y="70" fill="#8e94a8" font-size="10" text-anchor="middle">Lossy 1-line summaries · no abstain</text>
+
+          <line x1="713" y1="57" x2="745" y2="57" stroke="#475569" stroke-width="2"/>
+          <polygon points="745,52 753,57 745,62" fill="#475569"/>
+
+          <rect x="753" y="34" width="188" height="46" rx="5" fill="#10121a" stroke="#2e3446"/>
+          <text x="847" y="54" fill="#b6bac8" font-size="11.5" font-weight="700" text-anchor="middle">Post-Rank Chunk Hydration</text>
+          <text x="847" y="70" fill="#8e94a8" font-size="10" text-anchor="middle">Too late to fix Rank 1–3</text>
+
+          <!-- Divider -->
+          <line x1="18" y1="98" x2="942" y2="98" stroke="#1f2330" stroke-width="1"/>
+
+          <!-- Row 2: New 3 Experiments -->
+          <text x="18" y="118" fill="#5eead4" font-size="11" font-weight="700" letter-spacing="0.06em">NEW RETRIEVAL ARCHITECTURE EXPERIMENTS (OPT-IN)</text>
+
+          <rect x="18" y="130" width="205" height="72" rx="6" fill="#0c192c" stroke="#1d4ed8"/>
+          <text x="120" y="150" fill="#7dd3fc" font-size="12" font-weight="700" text-anchor="middle">Exp 3 · EKA Hop-2 Probe</text>
+          <text x="120" y="168" fill="#f4f5f8" font-size="10" text-anchor="middle">Read jev+RRF top-12 probe</text>
+          <text x="120" y="183" fill="#b6bac8" font-size="9.8" text-anchor="middle">Escalate ~27–41% only when</text>
+          <text x="120" y="196" fill="#7dd3fc" font-size="9.8" text-anchor="middle">named entity/hop is missing</text>
+
+          <line x1="223" y1="166" x2="255" y2="166" stroke="#38bdf8" stroke-width="2"/>
+          <polygon points="255,161 263,166 255,171" fill="#38bdf8"/>
+
+          <rect x="263" y="130" width="225" height="72" rx="6" fill="#092220" stroke="#2dd4bf"/>
+          <text x="375" y="150" fill="#5eead4" font-size="12" font-weight="700" text-anchor="middle">Exp 1 · Tie-Aware jev→36</text>
+          <text x="375" y="168" fill="#f4f5f8" font-size="10" text-anchor="middle">0.70·S1 + 0.20·RRF + 0.10·Rec</text>
+          <text x="375" y="183" fill="#b6bac8" font-size="9.8" text-anchor="middle">Boundary tie cap up to 48;</text>
+          <text x="375" y="196" fill="#5eead4" font-size="9.8" text-anchor="middle">shrinks pool 300 → 36..48</text>
+
+          <line x1="488" y1="166" x2="520" y2="166" stroke="#2dd4bf" stroke-width="2"/>
+          <polygon points="520,161 528,166 520,171" fill="#2dd4bf"/>
+
+          <rect x="528" y="130" width="215" height="72" rx="6" fill="#092220" stroke="#2dd4bf"/>
+          <text x="635" y="150" fill="#5eead4" font-size="12" font-weight="700" text-anchor="middle">Pre-Rerank Raw Hydration</text>
+          <text x="635" y="168" fill="#f4f5f8" font-size="10" text-anchor="middle">1a: Uniform 500c excerpt</text>
+          <text x="635" y="183" fill="#b6bac8" font-size="9.8" text-anchor="middle">1b: Adaptive 250/500/900c</text>
+          <text x="635" y="196" fill="#5eead4" font-size="9.8" text-anchor="middle">+ adjacent neighbor chunk</text>
+
+          <line x1="743" y1="166" x2="775" y2="166" stroke="#2dd4bf" stroke-width="2"/>
+          <polygon points="775,161 783,166 775,171" fill="#2dd4bf"/>
+
+          <rect x="783" y="130" width="158" height="72" rx="6" fill="#0c192c" stroke="#38bdf8"/>
+          <text x="862" y="150" fill="#7dd3fc" font-size="12" font-weight="700" text-anchor="middle">Exp 2 · SetR Stage 2</text>
+          <text x="862" y="168" fill="#f4f5f8" font-size="10" text-anchor="middle">Decompose sub_needs</text>
+          <text x="862" y="183" fill="#b6bac8" font-size="9.8" text-anchor="middle">Slot-interleaved set</text>
+          <text x="862" y="196" fill="#5eead4" font-size="9.8" text-anchor="middle">+ abstention flag</text>
+        </svg>
+
+        <div class="cards-3">
+          <div class="card">
+            <span class="card-kicker">Token Budget Swap (Exp 1)</span>
+            <p class="card-text">Dropping Stage-2 input from <code>300</code> to <code>36–48</code> frees enough context to hydrate <strong>500-char raw excerpts</strong> while still cutting total OpenRouter cost <strong>-35% to -52%</strong>.</p>
+          </div>
+          <div class="card">
+            <span class="card-kicker">Set Objective (Exp 2)</span>
+            <p class="card-text">Instead of top-k independent scoring, <code>SetR</code> covers distinct query slots first and outputs <code>no_relevant_evidence=true</code> when candidates only match tangentially.</p>
+          </div>
+          <div class="card">
+            <span class="card-kicker">Grounded Probe (Exp 3)</span>
+            <p class="card-text">Avoids blind query rewriting drift: sees actual project/doc terms in top-12 probe before deciding whether Hop-2 recall is worthwhile.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Opt-in modules: <code>rerank_strategies.py</code> · <code>cross_encoder.py</code> · <code>eka_hop2.py</code></span>
+        <span>5 / 14</span>
+      </footer>
+
+      <aside class="notes">Each experiment targets one distinct bottleneck: pool coverage (EKA Hop-2), lossy 1-line derived facts + Stage-1 tie drops (Exp 1a/1b), and redundant top-k / forced noise on unanswerable queries (SetR).</aside>
+    </section>
+
+    <!-- SLIDE 6: EXP 1A BREAKTHROUGH & ABLATION -->
+    <section class="slide" data-ss-id="s-06">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>05 · Experiment 1a Ablation Proof</span>
+          <span class="eyebrow-tag">Isolating Tie-Break Cut vs. Pre-Rerank 500-Char Raw-Chunk Hydration</span>
+        </div>
+        <h2>Raw excerpts during Stage-2 reranking drive the entire leap (+10.1pp Source@1 on Luna, +6.7pp 8k on GLM)</h2>
+        <p class="lede"><code>exp1a-tieonly-luna-low</code> uses the <strong>exact same 36–48 Stage-1 candidates</strong> as <code>exp1a-raw500-luna-low</code>—without raw excerpts it regresses to <code>60.7%</code> 16k; adding 500c excerpts rockets every metric up simultaneously.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="legend-row">
+          <span class="legend-item"><span class="swatch slate"></span>4k Complete</span>
+          <span class="legend-item"><span class="swatch sky-mid"></span>8k Complete</span>
+          <span class="legend-item"><span class="swatch sky"></span>16k Complete</span>
+          <span class="legend-item"><span class="swatch teal"></span>Source@1 (Rank-1 Gold Precision)</span>
+        </div>
+
+        <svg class="diagram-svg" viewBox="0 0 980 232" role="img" aria-label="Grouped horizontal bar chart comparing Base Luna c300, Old jev64 Luna, Exp 1a Tie-Only Luna, Exp 1a Raw500 Luna, and Exp 1a Raw500 GLM across 4k, 8k, 16k, and Source@1. Exp 1a Raw500 jumps Luna Source@1 from 40.5% to 50.6% and GLM reaches 66.3% 8k, 68.5% 16k, 56.2% Source@1 at $3.44/1k.">
+          <!-- Scale: x=255 is 0%, 4.8px per 1% (25%=375, 50%=495, 75%=615) -->
+          <line x1="255" y1="14" x2="255" y2="212" stroke="#2e3446" stroke-width="1"/>
+          <line x1="375" y1="14" x2="375" y2="212" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="495" y1="14" x2="495" y2="212" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="615" y1="14" x2="615" y2="212" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <text x="255" y="226" fill="#8e94a8" font-size="10" text-anchor="middle">0%</text>
+          <text x="375" y="226" fill="#8e94a8" font-size="10" text-anchor="middle">25%</text>
+          <text x="495" y="226" fill="#8e94a8" font-size="10" text-anchor="middle">50%</text>
+          <text x="615" y="226" fill="#8e94a8" font-size="10" text-anchor="middle">75%</text>
+
+          <!-- Row 1: base-luna-low: 47.2, 59.6, 64.0, 48.3 -->
+          <text x="245" y="34" fill="#f4f5f8" font-size="10.8" font-weight="660" text-anchor="end">base-luna-low (c300 · $4.67)</text>
+          <rect x="255" y="18" width="227" height="7" rx="1.5" fill="#475569"/>
+          <rect x="255" y="26" width="286" height="7" rx="1.5" fill="#0284c7"/>
+          <rect x="255" y="34" width="307" height="7" rx="1.5" fill="#38bdf8"/>
+          <rect x="255" y="42" width="232" height="7" rx="1.5" fill="#2dd4bf"/>
+          <text x="572" y="36" fill="#b6bac8" font-size="10.2">4k 47.2% · 8k 59.6% · 16k 64.0% · S1 48.3%</text>
+
+          <!-- Row 2: base-jev64-luna-low: 49.4, 59.6, 61.8, 41.6 -->
+          <text x="245" y="74" fill="#b6bac8" font-size="10.8" text-anchor="end">old jev→64 luna ($3.12)</text>
+          <rect x="255" y="58" width="237" height="7" rx="1.5" fill="#475569"/>
+          <rect x="255" y="66" width="286" height="7" rx="1.5" fill="#0284c7"/>
+          <rect x="255" y="74" width="297" height="7" rx="1.5" fill="#38bdf8"/>
+          <rect x="255" y="82" width="200" height="7" rx="1.5" fill="#2dd4bf"/>
+          <text x="562" y="76" fill="#8e94a8" font-size="10.2">4k 49.4% · 8k 59.6% · 16k 61.8% · <tspan fill="#fbbf24">S1 41.6%</tspan></text>
+
+          <!-- Row 3: exp1a-tieonly-luna-low: 48.3, 56.2, 60.7, 40.5 -->
+          <text x="245" y="114" fill="#fbbf24" font-size="10.8" font-weight="650" text-anchor="end">exp1a-tieonly luna (no raw, $2.84)</text>
+          <rect x="255" y="98" width="232" height="7" rx="1.5" fill="#475569"/>
+          <rect x="255" y="106" width="270" height="7" rx="1.5" fill="#0284c7"/>
+          <rect x="255" y="114" width="291" height="7" rx="1.5" fill="#38bdf8"/>
+          <rect x="255" y="122" width="194" height="7" rx="1.5" fill="#2dd4bf"/>
+          <text x="556" y="116" fill="#fbbf24" font-size="10.2">4k 48.3% · 8k 56.2% · 16k 60.7% · S1 40.5%</text>
+
+          <!-- Row 4: exp1a-raw500-luna-low: 53.9, 60.7, 66.3, 50.6 -->
+          <text x="245" y="154" fill="#7dd3fc" font-size="10.8" font-weight="700" text-anchor="end">exp1a-raw500 luna (+raw, $3.05)</text>
+          <rect x="255" y="138" width="259" height="7" rx="1.5" fill="#475569"/>
+          <rect x="255" y="146" width="291" height="7" rx="1.5" fill="#0284c7"/>
+          <rect x="255" y="154" width="318" height="7" rx="1.5" fill="#38bdf8"/>
+          <rect x="255" y="162" width="243" height="7" rx="1.5" fill="#2dd4bf"/>
+          <text x="583" y="156" fill="#7dd3fc" font-size="10.2" font-weight="700">4k 53.9% · 8k 60.7% · 16k 66.3% · S1 50.6% (+10.1pp)</text>
+
+          <!-- Row 5: exp1a-raw500-glm-low: 57.3, 66.3, 68.5, 56.2 -->
+          <rect x="10" y="176" width="960" height="38" rx="4" fill="#092220" stroke="#115e59"/>
+          <text x="245" y="196" fill="#5eead4" font-size="10.8" font-weight="750" text-anchor="end">exp1a-raw500 GLM (WINNER, $3.44)</text>
+          <rect x="255" y="180" width="275" height="7" rx="1.5" fill="#475569"/>
+          <rect x="255" y="188" width="318" height="7" rx="1.5" fill="#0284c7"/>
+          <rect x="255" y="196" width="329" height="7" rx="1.5" fill="#38bdf8"/>
+          <rect x="255" y="204" width="270" height="7" rx="1.5" fill="#2dd4bf"/>
+          <text x="594" y="199" fill="#5eead4" font-size="10.2" font-weight="750">4k 57.3% · 8k 66.3% · 16k 68.5% · S1 56.2% (2.09s)</text>
+        </svg>
+
+        <div class="cards-2">
+          <div class="card teal-box">
+            <span class="card-kicker">Why It Works So Cleanly</span>
+            <p class="card-text">Derived 1-line facts strip qualifiers, code flags, dates-in-prose, and exception clauses. When the reranker reads 500-char source windows, it catches subtle mismatches <strong>before</strong> committing Rank 1–3.</p>
+          </div>
+          <div class="card">
+            <span class="card-kicker">Ablation Takeaway</span>
+            <p class="card-text">Even at a tighter Stage-1 cut (<code>36</code> vs <code>64</code>), reading raw windows recovers more than the cut loses—raising <code>nDCG@5</code> from <code>0.481</code> (tie-only) → <code>0.583</code> (Luna) and <strong><code>0.624</code> (GLM)</strong>.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>exp1a</code> parameters: <code>funnel_top_k=36</code> · <code>adaptive_tie_cap=48</code> · <code>tie_break=0.20 RRF + 0.10 Recency</code> · 500c excerpt</span>
+        <span>6 / 14</span>
+      </footer>
+
+      <aside class="notes">Comparing tieonly vs raw500 on Luna cleanly isolates the variable: using identical surviving candidates, 500-char raw excerpts lift 16k +5.6pp, Source@1 +10.1pp, and MRR +0.099.</aside>
+    </section>
+
+    <!-- SLIDE 7: EXP 1A VS EXP 1B ACROSS ALL 3 MODELS -->
+    <section class="slide" data-ss-id="s-07">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>06 · Cross-Model Check: Fixed 500c (Exp 1a) vs. Adaptive 250/500/900c (Exp 1b)</span>
+          <span class="eyebrow-tag">GLM-5.3-Flash (low) · DeepSeek-v4.1-Flash (none) · GPT-6-Luna (low)</span>
+        </div>
+        <h2>Exp 1a lifts every model; Exp 1b pushes GLM 4k to 58.4% &amp; helps Luna, while uniform 500c wins 8k/16k</h2>
+        <p class="lede"><code>Exp 1b</code> allocates <code>900c</code> (+ neighbor chunk) to confident or sibling-dense docs and trims lower-Stage-1 items to <code>250c</code>. That boosts ultra-tight <code>4k</code> focus, while fixed <code>500c</code> stays safer on isolated 2nd-hop hits.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-2">
+          <div class="card">
+            <span class="card-kicker">8k Completeness &amp; Source@1 Lift (Base c300 → Exp 1a → Exp 1b)</span>
+            <div class="bar-list">
+              <div class="bar-header">
+                <span>Model · Variant</span>
+                <span>8k Completeness</span>
+                <span class="num-col">8k / 16k</span>
+                <span class="num-col">Src@1 · $/1k</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name">GLM Base (c300)</span>
+                <span class="bar-track"><span class="bar-fill" style="width: 59.6%;"></span></span>
+                <span class="num-col">59.6 / 60.7</span>
+                <span class="num-col">46.1% · $7.15</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">GLM Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill teal" style="width: 66.3%;"></span></span>
+                <span class="num-col good">66.3 / 68.5</span>
+                <span class="num-col good">56.2% · $3.44</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">GLM Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill sky" style="width: 60.7%;"></span></span>
+                <span class="num-col">60.7 / 64.0</span>
+                <span class="num-col hi">52.8% · $3.43</span>
+              </div>
+
+              <div class="bar-row">
+                <span class="bar-name">DeepSeek Base (c300)</span>
+                <span class="bar-track"><span class="bar-fill" style="width: 57.3%;"></span></span>
+                <span class="num-col">57.3 / 61.8</span>
+                <span class="num-col">42.7% · $7.05</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">DeepSeek Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill teal" style="width: 62.9%;"></span></span>
+                <span class="num-col good">62.9 / 66.3</span>
+                <span class="num-col good">52.8% · $3.37</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">DeepSeek Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill sky" style="width: 62.9%;"></span></span>
+                <span class="num-col">62.9 / 66.3</span>
+                <span class="num-col">50.6% · $3.38</span>
+              </div>
+
+              <div class="bar-row">
+                <span class="bar-name">Luna Base (c300)</span>
+                <span class="bar-track"><span class="bar-fill" style="width: 59.6%;"></span></span>
+                <span class="num-col">59.6 / 64.0</span>
+                <span class="num-col">48.3% · $4.67</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">Luna Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill sky" style="width: 60.7%;"></span></span>
+                <span class="num-col">60.7 / 66.3</span>
+                <span class="num-col">50.6% · $3.05</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">Luna Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill teal" style="width: 61.8%;"></span></span>
+                <span class="num-col good">61.8 / 66.3</span>
+                <span class="num-col good">51.7% · $3.06</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">Tight 4k Budget &amp; Ranking Quality (nDCG@5 · p50 Speed)</span>
+            <div class="bar-list">
+              <div class="bar-header-3">
+                <span>Model · Variant</span>
+                <span>4k Completeness</span>
+                <span class="num-col">4k · nDCG5 · p50</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name good">GLM Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill teal" style="width: 58.4%;"></span></span>
+                <span class="num-col good">58.4% · 0.628 · 2.08s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name hi">GLM Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill sky" style="width: 57.3%;"></span></span>
+                <span class="num-col hi">57.3% · 0.624 · 2.09s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name hi">DeepSeek Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill sky" style="width: 57.3%;"></span></span>
+                <span class="num-col hi">57.3% · 0.588 · 1.49s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">Luna Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill sky-mid" style="width: 56.2%;"></span></span>
+                <span class="num-col">56.2% · 0.596 · 3.16s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">DeepSeek Exp 1b (Adapt)</span>
+                <span class="bar-track"><span class="bar-fill sky-mid" style="width: 55.1%;"></span></span>
+                <span class="num-col">55.1% · 0.589 · 1.60s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">Luna Exp 1a (500c)</span>
+                <span class="bar-track"><span class="bar-fill sky-mid" style="width: 53.9%;"></span></span>
+                <span class="num-col">53.9% · 0.583 · 3.09s</span>
+              </div>
+            </div>
+            <p class="card-text">Notice DeepSeek Exp 1a hits <strong>1.49s p50</strong> (faster than c300 1.83s), <strong>+10.1pp Source@1</strong> (42.7% → 52.8%), and <strong>-52% cost</strong> ($7.05 → $3.37/1k) with <strong>0 fallbacks</strong>.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>All 6 Exp 1a/1b arms had 0 fallbacks; Stage-1 jev-1.14 cost ($2.24/1k at 96 cases) is included in all $/1k totals</span>
+        <span>7 / 14</span>
+      </footer>
+
+      <aside class="notes">Exp 1a wins across all three model families. Adaptive 250/500/900 helps Luna and peaks GLM 4k at 58.4%, but shrinking lower-confidence Stage-1 hits to 250c clips isolated 2nd-hop docs on GLM.</aside>
+    </section>
+
+    <!-- SLIDE 8: EXP 2 SETR & COMBO 1 -->
+    <section class="slide" data-ss-id="s-08">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>07 · Experiment 2 (SetR) &amp; Combo 1 (Raw500 + SetR)</span>
+          <span class="eyebrow-tag">Sub-Need Coverage Selection + Abstention Trap Defense (7 Negative Traps / 89 Positive)</span>
+        </div>
+        <h2>Pairing SetR with Raw500 eliminates false abstentions: 1.00 Recall &amp; 1.00 Precision on negative traps</h2>
+        <p class="lede">Every standard reranker returned <strong>0.00 abstention</strong> on unanswerable traps. Standalone <code>SetR (c300)</code> reached <code>1.00</code> recall but occasionally false-abstained on thin 1-line facts (<code>1.1–2.2%</code>); giving <code>SetR</code> 500c raw excerpts fixed it completely.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-2">
+          <div class="card">
+            <span class="card-kicker">Abstention Precision vs. Recall Across Reranking Modes</span>
+            <svg class="diagram-svg" viewBox="0 0 545 222" role="img" aria-label="Abstention bars showing 0.00 recall on baselines and Exp 1, 1.00 recall / 0.78-0.88 precision on standalone SetR c300, and 1.00 recall / 1.00 precision on Combo 1 Raw500+SetR GLM.">
+              <text x="165" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">0%</text>
+              <text x="275" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">50%</text>
+              <text x="385" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">100%</text>
+              <line x1="165" y1="22" x2="165" y2="206" stroke="#2e3446" stroke-width="1"/>
+              <line x1="275" y1="22" x2="275" y2="206" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+              <line x1="385" y1="22" x2="385" y2="206" stroke="#2e3446" stroke-width="1"/>
+
+              <text x="156" y="42" fill="#8e94a8" font-size="10.5" text-anchor="end">All Base / Exp1 / Exp3</text>
+              <rect x="165" y="30" width="4" height="14" rx="1" fill="#fb7185"/>
+              <text x="177" y="42" fill="#fb7185" font-size="10.5" font-weight="700">0.00 Recall (0/7 traps abstained)</text>
+
+              <text x="156" y="78" fill="#b6bac8" font-size="10.5" text-anchor="end">SetR c300 · DeepSeek</text>
+              <rect x="165" y="64" width="125" height="10" rx="2" fill="#0284c7"/>
+              <rect x="165" y="76" width="220" height="7" rx="1.5" fill="#2dd4bf"/>
+              <text x="392" y="76" fill="#b6bac8" font-size="10">R 0.57 / <tspan fill="#5eead4" font-weight="700">P 1.00</tspan></text>
+
+              <text x="156" y="114" fill="#b6bac8" font-size="10.5" text-anchor="end">SetR c300 · GLM</text>
+              <rect x="165" y="100" width="220" height="10" rx="2" fill="#0284c7"/>
+              <rect x="165" y="112" width="172" height="7" rx="1.5" fill="#fbbf24"/>
+              <text x="392" y="112" fill="#fbbf24" font-size="10">R 1.00 / P 0.78 (fa 2.2%)</text>
+
+              <text x="156" y="150" fill="#7dd3fc" font-size="10.5" font-weight="700" text-anchor="end">SetR c300 · Luna</text>
+              <rect x="165" y="136" width="220" height="10" rx="2" fill="#38bdf8"/>
+              <rect x="165" y="148" width="194" height="7" rx="1.5" fill="#fbbf24"/>
+              <text x="392" y="148" fill="#7dd3fc" font-size="10">R 1.00 / P 0.88 (fa 1.1%)</text>
+
+              <rect x="8" y="168" width="528" height="36" rx="4" fill="#092220" stroke="#115e59"/>
+              <text x="156" y="188" fill="#5eead4" font-size="10.2" font-weight="750" text-anchor="end">Combo1 Raw+SetR GLM</text>
+              <rect x="165" y="175" width="220" height="10" rx="2" fill="#2dd4bf"/>
+              <rect x="165" y="187" width="220" height="7" rx="1.5" fill="#5eead4"/>
+              <text x="392" y="188" fill="#5eead4" font-size="10.2" font-weight="750">1.00 R / 1.00 P (0% FA)</text>
+            </svg>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">Why Raw500 Transformed SetR (c300 vs. Combo 1)</span>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Arm</th>
+                    <th class="num">4k</th>
+                    <th class="num">8k</th>
+                    <th class="num">16k</th>
+                    <th class="num">FA Rate</th>
+                    <th class="num">$/1k</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>exp2-setr-glm</code> (c300)</td><td class="num">47.2%</td><td class="num">56.2%</td><td class="num">59.6%</td><td class="num"><span class="warn-text">2.2%</span></td><td class="num">$7.20</td></tr>
+                  <tr class="row-teal"><td><strong><code>combo1-raw500-setr-glm</code></strong></td><td class="num"><strong>56.2%</strong></td><td class="num"><strong>62.9%</strong></td><td class="num"><strong>65.2%</strong></td><td class="num"><span class="good-text">0.0%</span></td><td class="num"><strong>$3.51</strong></td></tr>
+                  <tr><td><code>exp2-setr-luna</code> (c300)</td><td class="num">51.7%</td><td class="num">59.6%</td><td class="num">62.9%</td><td class="num">1.1%</td><td class="num">$4.69</td></tr>
+                  <tr class="row-hi"><td><strong><code>combo1-raw500-setr-luna</code></strong></td><td class="num"><strong>56.2%</strong></td><td class="num"><strong>60.7%</strong></td><td class="num"><strong>66.3%</strong></td><td class="num"><span class="good-text">0.0%</span></td><td class="num"><strong>$3.08</strong></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul class="compact-list">
+              <li><strong>Zero False Abstentions:</strong> Reading 500-char source excerpts lets SetR verify true relevance instead of prematurely bailing on cryptic 1-line facts (<code>combo1-glm</code> also lifts <code>8k</code> <strong>+6.7pp</strong> over <code>SetR c300</code> at <strong>-51%</strong> cost).</li>
+              <li><strong>Trade-off:</strong> Slot-interleaving shifts some rank-1 single-doc gold items to rank-2 (<code>Src@1 = 41.6–44.9%</code> vs <code>56.2%</code> in Exp 1a), trading Rank-1 sharpness for abstention certainty &amp; multi-slot <code>status</code> (50%).</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>absR</code> = recall over 7 absent traps · <code>FA Rate</code> = false abstentions across 89 answerable cases · <code>fb=0</code> on all SetR arms</span>
+        <span>8 / 14</span>
+      </footer>
+
+      <aside class="notes">Standalone SetR gave us abstention recall for the first time, but thin 1-line derived facts tricked it into 1-2% false abstentions. Combining SetR with Raw500 fixed false abstentions to 0.0% and hit 1.00/1.00 on GLM at $3.51/1k.</aside>
+    </section>
+
+    <!-- SLIDE 9: EXP 3 EKA HOP-2 & COMBO 2 -->
+    <section class="slide" data-ss-id="s-09">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>08 · Experiment 3 (EKA Hop-2) &amp; Combo 2 (EKA + Raw500)</span>
+          <span class="eyebrow-tag">Probe-Grounded Multi-Hop Escalation (27–41% Escalation Rate)</span>
+        </div>
+        <h2>EKA Hop-2 + Raw500 stacks additively: Luna hits peak 60.7% at 4k (+13.5pp) &amp; GLM hits 93% Causal</h2>
+        <p class="lede">On its own over <code>c300</code> derived facts, <code>EKA Hop-2</code> gave modest gains (<code>+1 net8</code> on Luna/GLM, <code>-1</code> on DeepSeek). Stacked with <code>Exp 1a Raw500</code>, Hop-2 discoveries actually survive Stage-2 inspection and lift tight budgets sharply.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-56-44">
+          <div class="card">
+            <span class="card-kicker">Additive Stacking Progression on 4k / 8k / 16k (gpt-6-luna)</span>
+            <svg class="diagram-svg" viewBox="0 0 570 220" role="img" aria-label="Progression bars for GPT-6 Luna showing 4k rising from 47.2% Base to 52.8% EKA standalone, 53.9% Exp 1a Raw500, and 60.7% Combo 2 EKA+Raw500, while 16k reaches 68.5% and Source@3 reaches 75.3%.">
+              <text x="175" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">0%</text>
+              <text x="315" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">35%</text>
+              <text x="455" y="18" fill="#8e94a8" font-size="9.5" text-anchor="middle">70%</text>
+              <line x1="175" y1="22" x2="175" y2="205" stroke="#2e3446" stroke-width="1"/>
+              <line x1="315" y1="22" x2="315" y2="205" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+              <line x1="455" y1="22" x2="455" y2="205" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+
+              <text x="166" y="42" fill="#b6bac8" font-size="10.5" text-anchor="end">Base Luna c300</text>
+              <rect x="175" y="29" width="189" height="9" rx="2" fill="#475569"/>
+              <rect x="175" y="40" width="256" height="8" rx="2" fill="#0284c7"/>
+              <text x="438" y="42" fill="#b6bac8" font-size="10">4k 47.2% · 16k 64.0%</text>
+
+              <text x="166" y="84" fill="#b6bac8" font-size="10.5" text-anchor="end">Exp 3 EKA c300 (40% esc)</text>
+              <rect x="175" y="71" width="211" height="9" rx="2" fill="#0d9488"/>
+              <rect x="175" y="82" width="261" height="8" rx="2" fill="#0284c7"/>
+              <text x="443" y="84" fill="#b6bac8" font-size="10">4k 52.8% · 16k 65.2%</text>
+
+              <text x="166" y="126" fill="#7dd3fc" font-size="10.5" text-anchor="end">Exp 1a Raw500 Luna</text>
+              <rect x="175" y="113" width="216" height="9" rx="2" fill="#38bdf8"/>
+              <rect x="175" y="124" width="265" height="8" rx="2" fill="#0284c7"/>
+              <text x="447" y="126" fill="#7dd3fc" font-size="10">4k 53.9% · 16k 66.3%</text>
+
+              <rect x="8" y="148" width="554" height="52" rx="5" fill="#092220" stroke="#115e59"/>
+              <text x="166" y="170" fill="#5eead4" font-size="11" font-weight="750" text-anchor="end">Combo 2: EKA + Raw500</text>
+              <rect x="175" y="157" width="243" height="10" rx="2" fill="#2dd4bf"/>
+              <rect x="175" y="169" width="274" height="8" rx="2" fill="#7dd3fc"/>
+              <text x="454" y="167" fill="#5eead4" font-size="10.2" font-weight="750">4k 60.7% (+13.5pp)</text>
+              <text x="454" y="180" fill="#f4f5f8" font-size="9.8">16k 68.5% · $3.21/1k</text>
+              <text x="175" y="193" fill="#5eead4" font-size="9.5">Also lifted Source@3: 64.0% → 75.3% (+11.3pp) · net8 = +5 (+7/-2)</text>
+            </svg>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">EKA Escalation &amp; Tail-Latency Profile</span>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>EKA Arm</th>
+                    <th class="num">Esc %</th>
+                    <th class="num">p50</th>
+                    <th class="num">p95</th>
+                    <th class="num">$/1k</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>exp3-eka-luna</code></td><td class="num">39.6%</td><td class="num">6.31s</td><td class="num"><span class="warn-text">57.8s</span></td><td class="num">$7.06</td></tr>
+                  <tr><td><code>exp3-eka-glm</code></td><td class="num">28.1%</td><td class="num">5.80s</td><td class="num"><span class="warn-text">54.2s</span></td><td class="num">$9.55</td></tr>
+                  <tr><td><code>exp3-eka-ds</code></td><td class="num">34.4%</td><td class="num">4.32s</td><td class="num"><span class="warn-text">58.4s</span></td><td class="num">$9.46</td></tr>
+                  <tr class="row-teal"><td><strong><code>combo2-luna</code></strong></td><td class="num">40.6%</td><td class="num">5.87s</td><td class="num"><span class="warn-text">68.4s</span></td><td class="num"><strong>$3.21</strong></td></tr>
+                  <tr class="row-hi"><td><strong><code>combo2-glm</code></strong></td><td class="num">27.1%</td><td class="num"><strong>3.54s</strong></td><td class="num"><span class="warn-text">58.7s</span></td><td class="num"><strong>$3.63</strong></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul class="compact-list">
+              <li><strong>High Value:</strong> <code>combo2-glm</code> pushed <code>causal@8k</code> to <strong>0.93</strong> (highest of all 22 arms) and lifted all-gold <code>Pool Recall@300</code> from <code>84 → 85/89</code>.</li>
+              <li><strong>Latency Caveat:</strong> Hop-2 re-runs full API recall (~7–12s/query when escalating), causing <code>p95 54–68s</code>—keep EKA gated to async / deep-research / complex queries.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>combo2-luna</code> had 0 fallbacks; <code>combo2-glm</code> had 5 JSON/upstream retries across ~122 calls (~4%)</span>
+        <span>9 / 14</span>
+      </footer>
+
+      <aside class="notes">EKA Hop-2 and Raw500 stack additively because newly discovered Hop-2 facts are hydrated to 500 chars before Stage-2 sees them, launching Luna 4k recall from 47.2% to 60.7%.</aside>
+    </section>
+
+    <!-- SLIDE 10: COST-QUALITY-LATENCY PARETO FRONTIER -->
+    <section class="slide" data-ss-id="s-10">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>09 · Economics &amp; Pareto Frontier (All 22 Arms)</span>
+          <span class="eyebrow-tag">Total End-to-End Cost ($/1k Recalls) vs. 8k Completeness (%)</span>
+        </div>
+        <h2>Exp 1a shifts the entire Pareto frontier up +6.7pp AND left -52% in cost simultaneously</h2>
+        <p class="lede">Prior <code>c300</code> baselines sit in the expensive bottom-right quadrant ($4.67–$7.15/1k at 57.3–59.6% 8k). Funnel-hydrated arms cluster in the optimal top-left zone ($3.05–$3.63/1k at 61.8–66.3%).</p>
+      </header>
+
+      <div class="s-body">
+        <div class="legend-row">
+          <span class="legend-item"><span class="swatch teal"></span>Pareto Frontier (Raw500 / Combo)</span>
+          <span class="legend-item"><span class="swatch sky"></span>Exp 1b Adaptive / Combo 1 SetR</span>
+          <span class="legend-item"><span class="swatch slate"></span>Baselines (c300 / jev-standalone)</span>
+          <span class="legend-item"><span class="swatch amber"></span>Standalone Exp 2 / Exp 3 (c300)</span>
+        </div>
+
+        <svg class="diagram-svg" viewBox="0 0 920 278" role="img" aria-label="Scatter plot of Cost per 1k queries ($2 to $10 on X-axis) vs 8k Completeness (54% to 68% on Y-axis). Pareto frontier connects jev-standalone ($2.24, 55.1%), exp1a-raw500-deepseek ($3.37, 62.9%), exp1a-raw500-glm ($3.44, 66.3%). Baselines sit lower and further right at $4.67-$7.15.">
+          <!-- Plot area: X: $2..$10 -> x=80..860 (97.5px per $1); Y: 54%..68% -> y=240..28 (15.14px per 1%) -->
+          <!-- Grid lines X ($2,$4,$6,$8,$10) -->
+          <line x1="80" y1="28" x2="80" y2="240" stroke="#2e3446" stroke-width="1"/>
+          <line x1="275" y1="28" x2="275" y2="240" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="470" y1="28" x2="470" y2="240" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="665" y1="28" x2="665" y2="240" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="860" y1="28" x2="860" y2="240" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <text x="80" y="258" fill="#8e94a8" font-size="10.5" text-anchor="middle">$2.00</text>
+          <text x="275" y="258" fill="#8e94a8" font-size="10.5" text-anchor="middle">$4.00</text>
+          <text x="470" y="258" fill="#8e94a8" font-size="10.5" text-anchor="middle">$6.00</text>
+          <text x="665" y="258" fill="#8e94a8" font-size="10.5" text-anchor="middle">$8.00</text>
+          <text x="860" y="258" fill="#8e94a8" font-size="10.5" text-anchor="middle">$10.00</text>
+          <text x="470" y="273" fill="#b6bac8" font-size="10.5" font-weight="700" text-anchor="middle">Total Reranking Cost ($ per 1k Recalls, Stage-1 + Stage-2)</text>
+
+          <!-- Grid lines Y (55%, 58%, 61%, 64%, 67%) -->
+          <line x1="80" y1="225" x2="860" y2="225" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="80" y1="179" x2="860" y2="179" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="80" y1="134" x2="860" y2="134" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="80" y1="88" x2="860" y2="88" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <line x1="80" y1="43" x2="860" y2="43" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+          <text x="70" y="229" fill="#8e94a8" font-size="10" text-anchor="end">55%</text>
+          <text x="70" y="183" fill="#8e94a8" font-size="10" text-anchor="end">58%</text>
+          <text x="70" y="138" fill="#8e94a8" font-size="10" text-anchor="end">61%</text>
+          <text x="70" y="92" fill="#8e94a8" font-size="10" text-anchor="end">64%</text>
+          <text x="70" y="47" fill="#8e94a8" font-size="10" text-anchor="end">67%</text>
+
+          <!-- Optimal zone highlight -->
+          <rect x="86" y="20" width="220" height="106" rx="6" fill="#092220" opacity="0.55" stroke="#115e59" stroke-dasharray="4,3"/>
+          <text x="96" y="34" fill="#5eead4" font-size="9.5" font-weight="700" text-anchor="start">PARETO SWEET SPOT</text>
+
+          <!-- Pareto Frontier Polyline: jev($2.24,55.1)->(103,223), raw500-luna($3.05,60.7)->(182,139), raw500-ds($3.37,62.9)->(214,105), raw500-glm($3.44,66.3)->(220,54) -->
+          <polyline points="103,223 182,139 183,122 214,105 220,54" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-dasharray="5,3"/>
+
+          <!-- Points: Baselines -->
+          <circle cx="103" cy="223" r="5" fill="#94a3b8"/>
+          <text x="112" y="226" fill="#b6bac8" font-size="9.8">jev-standalone (0.49s, $2.24)</text>
+
+          <circle cx="340" cy="155" r="5" fill="#64748b"/>
+          <text x="349" y="158" fill="#b6bac8" font-size="9.8">base-luna-low ($4.67, 59.6%)</text>
+
+          <circle cx="572" cy="190" r="4.5" fill="#64748b"/>
+          <text x="580" y="193" fill="#8e94a8" font-size="9.5">base-ds ($7.05, 57.3%)</text>
+
+          <circle cx="582" cy="155" r="4.5" fill="#64748b"/>
+          <text x="590" y="158" fill="#8e94a8" font-size="9.5">base-glm ($7.15, 59.6%)</text>
+
+          <!-- Exp 2 / Exp 3 c300 -->
+          <circle cx="587" cy="207" r="4" fill="#d97706"/>
+          <text x="595" y="210" fill="#fbbf24" font-size="9.2">setr-glm ($7.20, 56.2%)</text>
+
+          <circle cx="573" cy="138" r="4.5" fill="#d97706"/>
+          <text x="564" y="136" fill="#fbbf24" font-size="9.5" text-anchor="end">eka-luna ($7.06, 60.7%)</text>
+
+          <circle cx="816" cy="138" r="4.5" fill="#d97706"/>
+          <text x="807" y="136" fill="#fbbf24" font-size="9.5" text-anchor="end">eka-glm ($9.55, 60.7%)</text>
+
+          <!-- Exp 1b / Combo 1 -->
+          <circle cx="183" cy="122" r="5.5" fill="#38bdf8"/>
+          <text x="174" y="124" fill="#7dd3fc" font-size="9.5" text-anchor="end">adapt-luna (61.8%)</text>
+
+          <circle cx="227" cy="105" r="5.5" fill="#38bdf8"/>
+          <text x="236" y="114" fill="#7dd3fc" font-size="9.5" font-weight="700">combo1 SetR+Raw500 (62.9%, 1.00/1.00 abs)</text>
+
+          <!-- Frontier Winners -->
+          <circle cx="214" cy="105" r="6" fill="#2dd4bf" stroke="#050507" stroke-width="1.2"/>
+          <text x="214" y="95" fill="#5eead4" font-size="9.8" font-weight="700" text-anchor="middle">raw500-ds ($3.37, 1.49s)</text>
+
+          <circle cx="198" cy="70" r="6.5" fill="#2dd4bf" stroke="#f4f5f8" stroke-width="1.2"/>
+          <text x="208" y="73" fill="#5eead4" font-size="10" font-weight="750">combo2 EKA+Raw Luna ($3.21, 65.2% · 4k 60.7%)</text>
+
+          <circle cx="220" cy="54" r="7" fill="#5eead4" stroke="#ffffff" stroke-width="1.5"/>
+          <text x="232" y="55" fill="#ffffff" font-size="10.5" font-weight="800">exp1a-raw500-glm ($3.44, 66.3% · 16k 68.5%)</text>
+        </svg>
+      </div>
+
+      <footer class="s-foot">
+        <span>Pareto-dominated arms include all c300 single-call LLM baselines ($4.67–$7.15) and standalone EKA/SetR ($7.06–$9.55)</span>
+        <span>10 / 14</span>
+      </footer>
+
+      <aside class="notes">Plotting cost vs 8k completeness proves Exp 1a shifts both axes simultaneously: higher accuracy at roughly half the dollar cost of running c300 single-call reranking.</aside>
+    </section>
+
+    <!-- SLIDE 11: CATEGORY BREAKDOWN & BOOTSTRAP CI -->
+    <section class="slide" data-ss-id="s-11">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>10 · Category Heatmap &amp; Statistical Confidence</span>
+          <span class="eyebrow-tag">Paired Bootstrap 95% CIs vs. base-luna-low (1,000 Resamples, n=89 pos)</span>
+        </div>
+        <h2>Exp 1a Raw500 GLM achieves strictly positive 95% CI (+2.25pp to +11.24pp) &amp; wins hard categories</h2>
+        <p class="lede">Breaking down <code>8k</code> completeness by category shows gains are not localized to easy factual queries—improvements concentrate in <code>temporal</code>, <code>causal</code>, <code>status</code>, and <code>cross_topic</code>.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-2">
+          <div class="card">
+            <span class="card-kicker">8k Completeness by Hard Category</span>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Arm</th>
+                    <th class="num">Cross<br>(n=14)</th>
+                    <th class="num">Temp<br>(n=14)</th>
+                    <th class="num">Status<br>(n=16)</th>
+                    <th class="num">Causal<br>(n=14)</th>
+                    <th class="num">Exact<br>(n=16)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>jev-standalone</code></td><td class="num">0.14</td><td class="num">0.64</td><td class="num"><strong>0.50</strong></td><td class="num">0.64</td><td class="num">0.75</td></tr>
+                  <tr><td><code>base-luna-low</code></td><td class="num">0.21</td><td class="num">0.71</td><td class="num">0.38</td><td class="num">0.71</td><td class="num"><strong>0.88</strong></td></tr>
+                  <tr><td><code>base-glm-low</code></td><td class="num">0.21</td><td class="num">0.71</td><td class="num">0.31</td><td class="num">0.79</td><td class="num"><strong>0.88</strong></td></tr>
+                  <tr class="row-teal"><td><strong><code>exp1a-raw500-glm</code></strong></td><td class="num"><strong>0.29</strong></td><td class="num"><strong>0.86</strong></td><td class="num">0.44</td><td class="num">0.86</td><td class="num"><strong>0.88</strong></td></tr>
+                  <tr><td><code>exp1a-raw500-ds</code></td><td class="num">0.14</td><td class="num"><strong>0.86</strong></td><td class="num"><strong>0.50</strong></td><td class="num">0.86</td><td class="num">0.81</td></tr>
+                  <tr><td><code>exp2-setr-luna</code></td><td class="num"><strong>0.29</strong></td><td class="num">0.64</td><td class="num"><strong>0.50</strong></td><td class="num">0.79</td><td class="num">0.81</td></tr>
+                  <tr class="row-hi"><td><code>combo1-setr-glm</code></td><td class="num">0.14</td><td class="num"><strong>0.86</strong></td><td class="num"><strong>0.50</strong></td><td class="num">0.79</td><td class="num">0.75</td></tr>
+                  <tr class="row-hi"><td><strong><code>combo2-eka-glm</code></strong></td><td class="num"><strong>0.29</strong></td><td class="num">0.79</td><td class="num">0.44</td><td class="num"><strong>0.93</strong></td><td class="num">0.81</td></tr>
+                  <tr class="row-teal"><td><strong><code>combo2-eka-luna</code></strong></td><td class="num">0.14</td><td class="num"><strong>0.86</strong></td><td class="num"><strong>0.50</strong></td><td class="num">0.86</td><td class="num">0.81</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">Paired Bootstrap 95% CI on 8k Delta vs. base-luna-low</span>
+            <svg class="diagram-svg" viewBox="0 0 480 218" role="img" aria-label="Forest plot of 8k completeness 95% confidence intervals vs base-luna-low: exp1a-raw500-glm-low sits strictly positive at +0.0225 to +0.1124 (+6/-0).">
+              <!-- X: -0.15..+0.15 -> x=245 + val*1000 -->
+              <line x1="245" y1="18" x2="245" y2="196" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3"/>
+              <line x1="145" y1="18" x2="145" y2="196" stroke="#1f2330" stroke-width="1"/>
+              <line x1="345" y1="18" x2="345" y2="196" stroke="#1f2330" stroke-width="1"/>
+              <text x="145" y="210" fill="#8e94a8" font-size="9.5" text-anchor="middle">-10pp</text>
+              <text x="245" y="210" fill="#b6bac8" font-size="9.5" font-weight="700" text-anchor="middle">0pp</text>
+              <text x="345" y="210" fill="#8e94a8" font-size="9.5" text-anchor="middle">+10pp</text>
+
+              <!-- jev: -4.5pp [-11.2, +3.4] -->
+              <text x="124" y="38" fill="#8e94a8" font-size="10" text-anchor="end">jev-standalone</text>
+              <line x1="133" y1="34" x2="279" y2="34" stroke="#64748b" stroke-width="2.5"/>
+              <circle cx="200" cy="34" r="4" fill="#94a3b8"/>
+              <text x="286" y="38" fill="#8e94a8" font-size="9.5">-4 (-11.2..+3.4)</text>
+
+              <!-- tieonly: -3.4pp [-10.1, +3.4] -->
+              <text x="124" y="68" fill="#fbbf24" font-size="10" text-anchor="end">exp1a-tieonly-luna</text>
+              <line x1="144" y1="64" x2="279" y2="64" stroke="#d97706" stroke-width="2.5"/>
+              <circle cx="211" cy="64" r="4" fill="#fbbf24"/>
+              <text x="286" y="68" fill="#fbbf24" font-size="9.5">-3 (-10.1..+3.4)</text>
+
+              <!-- combo1: +3.4pp [-3.4, +9.0] -->
+              <text x="124" y="98" fill="#7dd3fc" font-size="10" text-anchor="end">combo1-setr-glm</text>
+              <line x1="211" y1="94" x2="335" y2="94" stroke="#38bdf8" stroke-width="2.5"/>
+              <circle cx="279" cy="94" r="4.5" fill="#7dd3fc"/>
+              <text x="342" y="98" fill="#7dd3fc" font-size="9.5">+3 (+6/-3)</text>
+
+              <!-- exp1a-ds: +3.4pp [-3.4, +9.0] -->
+              <text x="124" y="128" fill="#7dd3fc" font-size="10" text-anchor="end">exp1a-raw500-ds</text>
+              <line x1="211" y1="124" x2="335" y2="124" stroke="#38bdf8" stroke-width="2.5"/>
+              <circle cx="279" cy="124" r="4.5" fill="#7dd3fc"/>
+              <text x="342" y="128" fill="#7dd3fc" font-size="9.5">+3 (+6/-3)</text>
+
+              <!-- combo2-luna: +5.6pp [0.0, +11.2] -->
+              <text x="124" y="158" fill="#5eead4" font-size="10" font-weight="700" text-anchor="end">combo2-eka-luna</text>
+              <line x1="245" y1="154" x2="357" y2="154" stroke="#2dd4bf" stroke-width="3"/>
+              <circle cx="301" cy="154" r="5" fill="#2dd4bf"/>
+              <text x="364" y="158" fill="#5eead4" font-size="9.5" font-weight="700">+5 [0..+11.2]</text>
+
+              <!-- exp1a-glm: +6.7pp [+2.25, +11.24] -->
+              <rect x="4" y="172" width="472" height="24" rx="4" fill="#092220" stroke="#115e59"/>
+              <text x="124" y="188" fill="#ffffff" font-size="10.2" font-weight="750" text-anchor="end">exp1a-raw500-glm</text>
+              <line x1="268" y1="184" x2="357" y2="184" stroke="#5eead4" stroke-width="3.5"/>
+              <circle cx="312" cy="184" r="5.5" fill="#5eead4" stroke="#ffffff" stroke-width="1"/>
+              <text x="364" y="188" fill="#5eead4" font-size="9.8" font-weight="800">+6 (+6/-0 ✓)</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>cross_topic</code> remains hardest (29% max at 8k), pointing directly to next-step Chunk-Graph Selective Expansion</span>
+        <span>11 / 14</span>
+      </footer>
+
+      <aside class="notes">Only exp1a-raw500-glm-low clears 0 with its full 95% confidence interval (+2.25pp to +11.24pp), driven by major temporal (+15pp) and causal (+15pp) uplifts.</aside>
+    </section>
+
+    <!-- SLIDE 12: BLIND 8K END-TO-END ANSWER JUDGE -->
+    <section class="slide" data-ss-id="s-12">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>11 · Blinded End-to-End 8k Answer Verification</span>
+          <span class="eyebrow-tag">37 Stratified + Disagreement Cases · DeepSeek Blind Evaluator · 0 Parse Errors</span>
+        </div>
+        <h2>Retrieval gains translate directly into answers: +5.4pp to +8.1pp pass rate under strict 8k context</h2>
+        <p class="lede">Answers were generated under an 8k-char context cap (<code>gpt-6-luna</code>), randomized A/B/C, and graded blind against ground-truth anchors and forbidden stale claims.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-2">
+          <div class="card">
+            <span class="card-kicker">End-to-End Pass Rate (&ge; 2/3) &amp; Blinded Win Count (n = 37)</span>
+            <svg class="diagram-svg" viewBox="0 0 510 220" role="img" aria-label="Blind answer judge results over 37 cases: base-luna-low 81.1% pass (mean 2.135, 7 wins), exp1a-raw500-glm-low 86.5% pass (mean 2.351, 11 wins), combo2-eka-fixed500-luna-low 89.2% pass (mean 2.378, 11 wins), plus 8 ties.">
+              <text x="155" y="26" fill="#8e94a8" font-size="9.5">PASS RATE (SCORE &ge; 2/3)</text>
+              <line x1="155" y1="34" x2="155" y2="144" stroke="#2e3446" stroke-width="1"/>
+              <line x1="255" y1="34" x2="255" y2="144" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+              <line x1="355" y1="34" x2="355" y2="144" stroke="#1f2330" stroke-width="1" stroke-dasharray="3,3"/>
+
+              <text x="146" y="56" fill="#b6bac8" font-size="10.5" text-anchor="end">base-luna-low</text>
+              <rect x="155" y="42" width="162" height="18" rx="3" fill="#475569"/>
+              <text x="325" y="56" fill="#f4f5f8" font-size="10.5" font-weight="700">81.1% (mean 2.135)</text>
+
+              <text x="146" y="92" fill="#7dd3fc" font-size="10.5" font-weight="700" text-anchor="end">exp1a-raw500-glm</text>
+              <rect x="155" y="78" width="173" height="18" rx="3" fill="#38bdf8"/>
+              <text x="336" y="92" fill="#7dd3fc" font-size="10.5" font-weight="750">86.5% (mean 2.351)</text>
+
+              <text x="146" y="128" fill="#5eead4" font-size="10.5" font-weight="750" text-anchor="end">combo2 EKA+Raw</text>
+              <rect x="155" y="114" width="178" height="18" rx="3" fill="#2dd4bf"/>
+              <text x="341" y="128" fill="#5eead4" font-size="10.5" font-weight="800">89.2% (mean 2.378)</text>
+
+              <!-- Stacked Win Breakdown (n=37) -->
+              <text x="18" y="168" fill="#8e94a8" font-size="9.5" font-weight="700">BLIND WINNER SPLIT (37 CASES): BOTH NEW ARMS LEAD BASELINE 11–7</text>
+              <!-- 472px width: Base=7 (90), Exp1a=11 (140), Combo2=11 (140), Tie=8 (96) -->
+              <rect x="18" y="178" width="90" height="24" rx="2" fill="#475569"/>
+              <text x="63" y="194" fill="#f4f5f8" font-size="10" font-weight="700" text-anchor="middle">Base · 7</text>
+              <rect x="110" y="178" width="140" height="24" rx="2" fill="#0284c7"/>
+              <text x="180" y="194" fill="#ffffff" font-size="10" font-weight="700" text-anchor="middle">Exp 1a · 11</text>
+              <rect x="252" y="178" width="140" height="24" rx="2" fill="#0d9488"/>
+              <text x="322" y="194" fill="#ffffff" font-size="10" font-weight="700" text-anchor="middle">Combo 2 · 11</text>
+              <rect x="394" y="178" width="98" height="24" rx="2" fill="#1e2433" stroke="#2e3446"/>
+              <text x="443" y="194" fill="#b6bac8" font-size="10" text-anchor="middle">Tie · 8</text>
+            </svg>
+          </div>
+
+          <div class="card">
+            <span class="card-kicker">Mean Judge Score (0–3 Scale) Across Question Types</span>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category (n)</th>
+                    <th class="num">Base Luna</th>
+                    <th class="num">Exp 1a GLM</th>
+                    <th class="num">Combo 2 Luna</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="row-teal"><td><code>temporal</code> (5)</td><td class="num">1.80</td><td class="num"><strong>2.80</strong></td><td class="num">2.40</td></tr>
+                  <tr class="row-hi"><td><code>status</code> (4)</td><td class="num">1.25</td><td class="num">1.75</td><td class="num"><strong>2.00</strong></td></tr>
+                  <tr><td><code>cross_topic</code> (6)</td><td class="num">2.00</td><td class="num"><strong>2.33</strong></td><td class="num">2.00</td></tr>
+                  <tr><td><code>multilingual</code> (4)</td><td class="num">2.25</td><td class="num">2.25</td><td class="num"><strong>2.75</strong></td></tr>
+                  <tr class="row-teal"><td><code>negative</code> (4)</td><td class="num">1.75</td><td class="num">2.00</td><td class="num"><strong>2.75</strong></td></tr>
+                  <tr><td><code>exact_fact</code> (5)</td><td class="num"><strong>2.40</strong></td><td class="num"><strong>2.40</strong></td><td class="num">2.20</td></tr>
+                  <tr><td><code>causal</code> (6)</td><td class="num"><strong>2.83</strong></td><td class="num">2.67</td><td class="num">2.67</td></tr>
+                  <tr><td><code>preference</code> (3)</td><td class="num"><strong>2.67</strong></td><td class="num">2.33</td><td class="num">2.33</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="card-text">Biggest real-world answer lifts came precisely on the weakest baseline strata: <strong>temporal</strong> (+1.00), <strong>negative abstention</strong> (+1.00), and <strong>status</strong> (+0.75).</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Answerer: <code>openai/gpt-6-luna (low)</code> with &le;8k hydrated context · Blind Judge: <code>deepseek-v4.1-flash (none)</code></span>
+        <span>12 / 14</span>
+      </footer>
+
+      <aside class="notes">End-to-end judging confirms that higher retrieval rank precision under 8k context actually translates into better downstream answers: 89.2% pass rate for Combo 2 and 86.5% for Exp 1a vs 81.1% baseline.</aside>
+    </section>
+
+    <!-- SLIDE 13: COMPLETE BENCHMARK REFERENCE TABLE -->
+    <section class="slide" data-ss-id="s-13">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>12 · Complete Real96 Scoreboard</span>
+          <span class="eyebrow-tag">Key Baselines, Single-Experiment Leaders, and Combos (n=89 Pos + 7 Neg)</span>
+        </div>
+        <h2>Full comparison across tight budgets, top-rank precision, safety, speed, and economics</h2>
+      </header>
+
+      <div class="s-body">
+        <div class="table-wrap">
+          <table class="compact">
+            <thead>
+              <tr>
+                <th>Arm</th>
+                <th>Architecture</th>
+                <th class="num">4k</th>
+                <th class="num">8k</th>
+                <th class="num">16k</th>
+                <th class="num">Src@1</th>
+                <th class="num">MRR</th>
+                <th class="num">nDCG@5</th>
+                <th class="num">Abs R/P</th>
+                <th class="num">p50 / p95</th>
+                <th class="num">$/1k</th>
+                <th class="num">FB</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>jev-standalone</code></td><td>Stage-1 Cross-Encoder</td><td class="num">46.1%</td><td class="num">55.1%</td><td class="num">57.3%</td><td class="num">27.0%</td><td class="num">0.413</td><td class="num">0.391</td><td class="num">0.00 / 1.00</td><td class="num"><strong>0.49s / 0.73s</strong></td><td class="num"><strong>$2.24</strong></td><td class="num">0</td></tr>
+              <tr><td><code>base-luna-low</code></td><td>Single-Call c300</td><td class="num">47.2%</td><td class="num">59.6%</td><td class="num">64.0%</td><td class="num">48.3%</td><td class="num">0.584</td><td class="num">0.541</td><td class="num">0.00 / 1.00</td><td class="num">2.99s / 4.60s</td><td class="num">$4.67</td><td class="num">0</td></tr>
+              <tr><td><code>base-glm-low</code></td><td>Single-Call c300</td><td class="num">53.9%</td><td class="num">59.6%</td><td class="num">60.7%</td><td class="num">46.1%</td><td class="num">0.583</td><td class="num">0.541</td><td class="num">0.00 / 1.00</td><td class="num">3.67s / 9.95s</td><td class="num">$7.15</td><td class="num">0</td></tr>
+              <tr><td><code>base-jev64-luna</code></td><td>Old Unweighted jev→64</td><td class="num">49.4%</td><td class="num">59.6%</td><td class="num">61.8%</td><td class="num">41.6%</td><td class="num">0.541</td><td class="num">0.494</td><td class="num">0.00 / 1.00</td><td class="num">3.26s / 4.38s</td><td class="num">$3.12</td><td class="num">0</td></tr>
+              <tr><td><code>exp1a-tieonly-luna</code></td><td>Ablation: jev→36(tie), no raw</td><td class="num">48.3%</td><td class="num">56.2%</td><td class="num">60.7%</td><td class="num">40.5%</td><td class="num">0.527</td><td class="num">0.481</td><td class="num">0.00 / 1.00</td><td class="num">3.43s / 4.39s</td><td class="num">$2.84</td><td class="num">0</td></tr>
+              <tr class="row-teal"><td><strong><code>exp1a-raw500-glm</code></strong></td><td><strong>Exp 1a (500c Raw Funnel)</strong></td><td class="num"><strong>57.3%</strong></td><td class="num"><strong>66.3%</strong></td><td class="num"><strong>68.5%</strong></td><td class="num"><strong>56.2%</strong></td><td class="num"><strong>0.660</strong></td><td class="num">0.624</td><td class="num">0.00 / 1.00</td><td class="num">2.09s / 6.49s</td><td class="num"><strong>$3.44</strong></td><td class="num">0</td></tr>
+              <tr><td><code>exp1a-raw500-ds</code></td><td>Exp 1a (DeepSeek none)</td><td class="num"><strong>57.3%</strong></td><td class="num">62.9%</td><td class="num">66.3%</td><td class="num">52.8%</td><td class="num">0.635</td><td class="num">0.588</td><td class="num">0.00 / 1.00</td><td class="num"><strong>1.49s / 4.10s</strong></td><td class="num"><strong>$3.37</strong></td><td class="num">0</td></tr>
+              <tr class="row-hi"><td><code>exp1b-adapt-glm</code></td><td>Exp 1b (250/500/900c)</td><td class="num"><strong>58.4%</strong></td><td class="num">60.7%</td><td class="num">64.0%</td><td class="num">52.8%</td><td class="num">0.649</td><td class="num"><strong>0.628</strong></td><td class="num">0.00 / 1.00</td><td class="num">2.08s / 4.22s</td><td class="num">$3.43</td><td class="num">0</td></tr>
+              <tr><td><code>exp1b-adapt-luna</code></td><td>Exp 1b (250/500/900c)</td><td class="num">56.2%</td><td class="num">61.8%</td><td class="num">66.3%</td><td class="num">51.7%</td><td class="num">0.625</td><td class="num">0.596</td><td class="num">0.00 / 1.00</td><td class="num">3.16s / 4.63s</td><td class="num">$3.06</td><td class="num">0</td></tr>
+              <tr><td><code>exp2-setr-luna</code></td><td>Exp 2 (SetR c300)</td><td class="num">51.7%</td><td class="num">59.6%</td><td class="num">62.9%</td><td class="num">44.9%</td><td class="num">0.559</td><td class="num">0.527</td><td class="num">1.00 / 0.88</td><td class="num">3.71s / 5.22s</td><td class="num">$4.69</td><td class="num">0</td></tr>
+              <tr class="row-hi"><td><strong><code>combo1-raw500-setr-glm</code></strong></td><td><strong>Combo 1 (Raw500 + SetR)</strong></td><td class="num">56.2%</td><td class="num">62.9%</td><td class="num">65.2%</td><td class="num">41.6%</td><td class="num">0.574</td><td class="num">0.569</td><td class="num"><strong>1.00 / 1.00</strong></td><td class="num">2.92s / 6.30s</td><td class="num">$3.51</td><td class="num">0</td></tr>
+              <tr><td><code>exp3-eka-luna</code></td><td>Exp 3 (EKA Hop-2 c300)</td><td class="num">52.8%</td><td class="num">60.7%</td><td class="num">65.2%</td><td class="num">49.4%</td><td class="num">0.597</td><td class="num">0.556</td><td class="num">0.00 / 1.00</td><td class="num">6.31s / 57.8s</td><td class="num">$7.06</td><td class="num">0</td></tr>
+              <tr class="row-teal"><td><strong><code>combo2-eka-raw-luna</code></strong></td><td><strong>Combo 2 (EKA + Raw500)</strong></td><td class="num"><strong>60.7%</strong></td><td class="num">65.2%</td><td class="num"><strong>68.5%</strong></td><td class="num">51.7%</td><td class="num">0.642</td><td class="num">0.618</td><td class="num">0.00 / 1.00</td><td class="num">5.87s / 68.4s</td><td class="num"><strong>$3.21</strong></td><td class="num">0</td></tr>
+              <tr><td><code>combo2-eka-raw-glm</code></td><td>Combo 2 (EKA + Raw500)</td><td class="num">56.2%</td><td class="num">66.3%</td><td class="num"><strong>68.5%</strong></td><td class="num">53.9%</td><td class="num">0.645</td><td class="num">0.625</td><td class="num">0.00 / 1.00</td><td class="num">3.54s / 58.7s</td><td class="num">$3.63</td><td class="num">5</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Full 22-arm data (including DeepSeek Exp 1b/2/3 &amp; GLM Exp 2/3) persisted in scratch JSON &amp; report artifact</span>
+        <span>13 / 14</span>
+      </footer>
+
+      <aside class="notes">Representative table of all 14 key configurations across baselines, ablations, single experiments, and stacked combos.</aside>
+    </section>
+
+    <!-- SLIDE 14: VERDICTS & CHUNK-GRAPH RESEARCH DIRECTION -->
+    <section class="slide" data-ss-id="s-14">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>13 · Promotion Roadmap &amp; Next Research Hypothesis</span>
+          <span class="eyebrow-tag">Branch exp/real96-retrieval-experiments (fa5052572) · Chunk-Graph Windowing</span>
+        </div>
+        <h2>Ship Exp 1a (+ Combo 1 opt-in) now; explore Chunk-Graph Selective Expansion to unlock Cross-Topic</h2>
+        <p class="lede"><code>Exp 1b</code> showed dynamic char budgeting can raise <code>4k</code> accuracy, while proving naive sibling heuristics clip isolated hops. A precomputed chunk graph solves this cleanly.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">Promote Now · Exp 1a Raw500</span>
+            <div class="card-title">Default Funnel Upgrade</div>
+            <p class="card-text">Highest 8k (<strong>66.3%</strong>), 16k (<strong>68.5%</strong>), Source@1 (<strong>56.2%</strong>), MRR (<strong>0.660</strong>) at <strong>$3.44/1k</strong> and <strong>2.09s</strong> p50 (DeepSeek 1.49s). Zero regressions.</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Opt-In Safety · Combo 1 SetR</span>
+            <div class="card-title">Zero False-Positive Guard</div>
+            <p class="card-text">Turn on <code>selection_mode="set_coverage"</code> atop Raw500 when clean abstention on unanswerable queries matters (<strong>1.00 R / 1.00 P</strong>).</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Async Only · Combo 2 EKA Hop-2</span>
+            <div class="card-title">Deep Multi-Hop Escalation</div>
+            <p class="card-text">Best 4k (<strong>60.7%</strong>) &amp; blind 8k judge pass rate (<strong>89.2%</strong>), but <code>p95 ~58–68s</code> when escalating. Gate behind complex-query classifier.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="card-kicker">Follow-Up Research Idea: Chunk-Graph Selective Window Expansion (500c Floor + Graph Edges)</span>
+          <svg class="diagram-svg" viewBox="0 0 920 120" role="img" aria-label="Chunk-Graph Selective Expansion diagram: Retain time builds typed edges (sequential chunk adjacency, heading parent, entity links, temporal supersedes) across raw chunks. Stage-1 selects 36 seed chunks with a safe 500-char floor (no 250c starvation), then asymmetrically expands to 900 chars only along unresolved graph edges before Stage-2 LLM reranking.">
+            <rect x="14" y="18" width="210" height="84" rx="5" fill="#10121a" stroke="#2e3446"/>
+            <text x="119" y="38" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">1. Precomputed Chunk Graph</text>
+            <text x="119" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">chunk[i] ↔ chunk[i±1] (adjacent)</text>
+            <text x="119" y="72" fill="#b6bac8" font-size="9.8" text-anchor="middle">caused_by · entity · cross-doc ref</text>
+            <text x="119" y="88" fill="#5eead4" font-size="9.8" text-anchor="middle">supersedes / latest-revision edge</text>
+
+            <line x1="224" y1="60" x2="256" y2="60" stroke="#38bdf8" stroke-width="2"/>
+            <polygon points="256,55 264,60 256,65" fill="#38bdf8"/>
+
+            <rect x="264" y="18" width="206" height="84" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
+            <text x="367" y="38" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">2. Safe 500c Seed Floor</text>
+            <text x="367" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">All 36 jev survivors keep 500c</text>
+            <text x="367" y="72" fill="#fbbf24" font-size="9.8" text-anchor="middle">No 250c starvation on isolated</text>
+            <text x="367" y="88" fill="#fbbf24" font-size="9.8" text-anchor="middle">2nd-hop documents</text>
+
+            <line x1="470" y1="60" x2="502" y2="60" stroke="#2dd4bf" stroke-width="2"/>
+            <polygon points="502,55 510,60 502,65" fill="#2dd4bf"/>
+
+            <rect x="510" y="18" width="225" height="84" rx="5" fill="#092220" stroke="#2dd4bf"/>
+            <text x="622" y="38" fill="#5eead4" font-size="11" font-weight="700" text-anchor="middle">3. Edge-Triggered +400c Expand</text>
+            <text x="622" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">Expand to 900c ONLY if neighbor</text>
+            <text x="622" y="72" fill="#b6bac8" font-size="9.8" text-anchor="middle">holds missing entity / caveat /</text>
+            <text x="622" y="88" fill="#5eead4" font-size="9.8" text-anchor="middle">supersession not yet in top-36</text>
+
+            <line x1="735" y1="60" x2="767" y2="60" stroke="#2dd4bf" stroke-width="2"/>
+            <polygon points="767,55 775,60 767,65" fill="#2dd4bf"/>
+
+            <rect x="775" y="18" width="131" height="84" rx="5" fill="#10121a" stroke="#2dd4bf"/>
+            <text x="840" y="42" fill="#5eead4" font-size="11" font-weight="700" text-anchor="middle">Target Test</text>
+            <text x="840" y="61" fill="#f4f5f8" font-size="9.8" text-anchor="middle">Lift cross_topic</text>
+            <text x="840" y="77" fill="#f4f5f8" font-size="9.8" text-anchor="middle">(0.29 → 0.45+)</text>
+            <text x="840" y="93" fill="#8e94a8" font-size="9.5" text-anchor="middle">at 4k &amp; 8k cap</text>
+          </svg>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>All 42 unit tests &amp; <code>./scripts/hooks/lint.sh</code> verified green on <code>exp/real96-retrieval-experiments</code></span>
+        <span>End of deck · 14 / 14</span>
+      </footer>
+
+      <aside class="notes">Exp 1a is ready for promotion now, Combo 1 gives zero-false-positive abstention, Combo 2 fits async multi-hop, and Chunk-Graph Selective Expansion gives a clear measurable follow-up for cross-topic queries.</aside>
+    </section>
+
+  </main>
+
+  <nav class="deck-nav no-print" aria-label="Slide controls" data-ss-react="off">
+    <button type="button" data-go="-1" aria-label="Previous slide">‹</button>
+    <span class="deck-count" aria-live="polite"></span>
+    <button type="button" data-go="1" aria-label="Next slide">›</button>
+    <button type="button" class="deck-present">▶ Present</button>
+  </nav>
+  <p class="deck-notes no-print"></p>
+
+  <script>
+  (function () {
+    var deck = document.querySelector(".deck"), slides, i = 0;
+    var count = document.querySelector(".deck-count"), notes = document.querySelector(".deck-notes");
+    var prev = document.querySelector('[data-go="-1"]'), next = document.querySelector('[data-go="1"]');
+
+    function resolveInitialIndex() {
+      slides = [].slice.call(deck.querySelectorAll(".slide"));
+      try {
+        var params = new URLSearchParams(location.search);
+        var q = params.get("slide");
+        if (q) {
+          var num = parseInt(q, 10);
+          if (!isNaN(num) && num >= 1 && num <= slides.length) return num - 1;
+          for (var m = 0; m < slides.length; m++) {
+            if (slides[m].getAttribute("data-ss-id") === q) return m;
+          }
+        }
+        var hash = (location.hash || "").replace(/^#/, "");
+        if (hash) {
+          for (var h = 0; h < slides.length; h++) {
+            if (slides[h].getAttribute("data-ss-id") === hash) return h;
+          }
+          var hNum = parseInt(hash.replace(/^slide-/, ""), 10);
+          if (!isNaN(hNum) && hNum >= 1 && hNum <= slides.length) return hNum - 1;
+        }
+      } catch (_) {}
+      return 0;
+    }
+
+    function show(n) {
+      slides = [].slice.call(deck.querySelectorAll(".slide"));
+      i = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach(function (s, k) { s.classList.toggle("on", k === i); });
+      count.textContent = (i + 1) + " / " + slides.length;
+      prev.disabled = i === 0;
+      next.disabled = i === slides.length - 1;
+      var note = slides[i] && slides[i].querySelector(".notes");
+      notes.textContent = note ? note.textContent.trim() : "";
+    }
+
+    function presenting() { return deck.classList.contains("presenting"); }
+    function stop() {
+      deck.classList.remove("presenting");
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    }
+
+    prev.addEventListener("click", function () { show(i - 1); });
+    next.addEventListener("click", function () { show(i + 1); });
+
+    document.querySelector(".deck-present").addEventListener("click", function () {
+      deck.classList.add("presenting");
+      if (deck.requestFullscreen) deck.requestFullscreen().catch(function () {});
+    });
+
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement) deck.classList.remove("presenting");
+    });
+
+    document.addEventListener("keydown", function (e) {
+      var k = e.key, t = e.target;
+      if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+      if ((k === " " || k === "Enter") && t && t.closest && t.closest("button, a")) return;
+      if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || k === " ") show(i + 1);
+      else if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp") show(i - 1);
+      else if (k === "Home") show(0);
+      else if (k === "End") show(slides.length - 1);
+      else if (k === "Escape" && presenting()) stop();
+      else return;
+      e.preventDefault();
+    });
+
+    deck.addEventListener("click", function (e) {
+      if (presenting() && !e.target.closest("a, button, input, pre")) {
+        show(e.clientX < innerWidth / 3 ? i - 1 : i + 1);
+      }
+    });
+
+    var x0 = null;
+    deck.addEventListener("touchstart", function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+    deck.addEventListener("touchend", function (e) {
+      if (x0 === null) return;
+      var dx = e.changedTouches[0].clientX - x0;
+      x0 = null;
+      if (Math.abs(dx) > 40) show(i + (dx < 0 ? 1 : -1));
+    });
+
+    window.addEventListener("hashchange", function () { show(resolveInitialIndex()); });
+    document.addEventListener("ss:live", function () { show(i); });
+    show(resolveInitialIndex());
+  })();
+  </script>
+</body>
+</html>
