@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 from typing import Literal
 
 from ..cross_encoder import CrossEncoderModel
-from .rerank_metadata import rerank_candidate_metadata
+from .rerank_metadata import RerankCandidateMeta, rerank_candidate_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +154,199 @@ def combine_cascade_scores(
     return scores_out
 
 
+def _meta_recency_signal(meta: RerankCandidateMeta | None, now: datetime) -> float:
+    """Estimate normalized freshness [0.1, 1.0] (0.5 neutral when undated) from candidate metadata."""
+    if meta is None:
+        return 0.5
+    anchor = meta.occurred_start or meta.occurred_end or meta.mentioned_at
+    if anchor is None:
+        return 0.5
+    anchor_utc = anchor.replace(tzinfo=timezone.utc) if anchor.tzinfo is None else anchor
+    days_ago = max(0.0, (now - anchor_utc).total_seconds() / 86400.0)
+    return max(0.1, min(1.0, 1.0 - (days_ago / 365.0)))
+
+
+def compute_tie_aware_stage1_order(
+    stage1_scores: Sequence[float],
+    metas: Sequence[RerankCandidateMeta] | None = None,
+    *,
+    rrf_weight: float = 0.0,
+    recency_weight: float = 0.0,
+    now: datetime | None = None,
+) -> list[int]:
+    """Order candidate indices by Stage-1 score blended with normalized RRF and recency."""
+    count = len(stage1_scores)
+    if count <= 1:
+        return list(range(count))
+
+    rw = max(0.0, float(rrf_weight))
+    tw = max(0.0, float(recency_weight))
+    if rw <= 0.0 and tw <= 0.0:
+        return sorted(range(count), key=lambda pos: float(stage1_scores[pos]), reverse=True)
+
+    sw = max(0.0, 1.0 - rw - tw)
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+
+    denom = max(1, count - 1)
+    keyed: list[tuple[float, float, float, int]] = []
+    for pos in range(count):
+        s1 = float(stage1_scores[pos])
+        meta = metas[pos] if metas is not None and pos < len(metas) else None
+        raw_rrf = meta.rrf_rank if (meta is not None and meta.rrf_rank is not None and meta.rrf_rank > 0) else (pos + 1)
+        rrf_norm = max(0.0, min(1.0, 1.0 - ((raw_rrf - 1) / denom)))
+        recency = _meta_recency_signal(meta, ref_now) if tw > 0.0 else 0.5
+        blended = (sw * s1) + (rw * rrf_norm) + (tw * recency)
+        keyed.append((blended, s1, rrf_norm, -pos))
+
+    keyed.sort(reverse=True)
+    return [-item[3] for item in keyed]
+
+
+def select_funnel_slice(
+    ordered_indices: Sequence[int],
+    stage1_scores: Sequence[float],
+    funnel_top_k: int,
+    *,
+    adaptive_tie_cap: int = 0,
+    tie_eps: float = 1e-6,
+) -> list[int]:
+    """Slice top-k funnel candidates, optionally expanding through Stage-1 boundary ties."""
+    total = len(ordered_indices)
+    k = min(total, max(1, int(funnel_top_k)))
+    cap = min(total, int(adaptive_tie_cap))
+    if cap > k and k < total:
+        boundary_score = float(stage1_scores[ordered_indices[k - 1]])
+        while k < cap and abs(float(stage1_scores[ordered_indices[k]]) - boundary_score) <= tie_eps:
+            k += 1
+    return list(ordered_indices[:k])
+
+
+def compute_adaptive_window_budgets(
+    surviving_indices: Sequence[int],
+    stage1_scores: Sequence[float],
+    metas: Sequence[RerankCandidateMeta] | None = None,
+    *,
+    total_char_budget: int = 18000,
+    high_chars: int = 900,
+    mid_chars: int = 500,
+    low_chars: int = 250,
+) -> list[int]:
+    """Allocate per-candidate raw excerpt character budgets via sibling density and confidence."""
+    if not surviving_indices:
+        return []
+
+    doc_counts: dict[str, int] = {}
+    if metas is not None:
+        for idx in surviving_indices:
+            if 0 <= idx < len(metas):
+                doc_key = metas[idx].normalized_doc or metas[idx].document_id
+                if doc_key:
+                    doc_counts[doc_key] = doc_counts.get(doc_key, 0) + 1
+
+    raw_budgets: list[int] = []
+    for pos, idx in enumerate(surviving_indices):
+        s1 = float(stage1_scores[idx]) if 0 <= idx < len(stage1_scores) else 0.0
+        meta = metas[idx] if (metas is not None and 0 <= idx < len(metas)) else None
+        doc_key = (meta.normalized_doc or meta.document_id) if meta is not None else None
+        siblings = doc_counts.get(doc_key, 1) if doc_key else 1
+        rrf_rank = meta.rrf_rank if (meta is not None and meta.rrf_rank is not None) else (idx + 1)
+
+        if s1 >= 0.85 or siblings >= 2:
+            raw_budgets.append(high_chars)
+        elif s1 >= 0.40 or (rrf_rank <= 15 and s1 >= 0.25):
+            raw_budgets.append(mid_chars)
+        else:
+            raw_budgets.append(low_chars)
+
+    excess = sum(raw_budgets) - max(len(raw_budgets) * low_chars, int(total_char_budget))
+    if excess > 0:
+        for pos in range(len(raw_budgets) - 1, -1, -1):
+            if excess <= 0:
+                break
+            reducible = raw_budgets[pos] - low_chars
+            if reducible > 0:
+                cut = min(reducible, excess)
+                raw_budgets[pos] -= cut
+                excess -= cut
+
+    return raw_budgets
+
+
+def score_set_coverage_selection(
+    selected_entries: Sequence[tuple[str, Sequence[int]]],
+    all_ids: Sequence[str],
+    *,
+    superseded_ids: set[str] | None = None,
+    spam_ids: set[str] | None = None,
+    no_relevant_evidence: bool = False,
+    prune_superseded: bool = False,
+) -> tuple[list[float], bool]:
+    """Convert SetR sub-need selections into a complementary-first score vector.
+
+    Returns ``(scores, abstained)``. When ``no_relevant_evidence`` is True and no valid
+    items were selected, returns all zeros with ``abstained=True``.
+    """
+    sup = superseded_ids or set()
+    spam = spam_ids or set()
+    allowed = set(all_ids)
+
+    clean_entries: list[tuple[str, list[int]]] = []
+    seen_sel: set[str] = set()
+    for cid, covers in selected_entries:
+        if cid not in allowed or cid in seen_sel or cid in spam:
+            continue
+        seen_sel.add(cid)
+        clean_entries.append((cid, [int(s) for s in covers if int(s) >= 0]))
+
+    if no_relevant_evidence and not clean_entries:
+        return [0.0] * len(all_ids), True
+
+    # Pass 1 (SetR complementary coverage): pick earliest item covering each uncovered slot
+    prioritized: list[str] = []
+    used: set[str] = set()
+    distinct_slots = sorted({slot for _, cov in clean_entries for slot in cov})
+    for slot in distinct_slots:
+        for cid, cov in clean_entries:
+            if cid not in used and slot in cov:
+                prioritized.append(cid)
+                used.add(cid)
+                break
+
+    # Pass 2: remaining selected items in model order
+    for cid, _ in clean_entries:
+        if cid not in used:
+            prioritized.append(cid)
+            used.add(cid)
+
+    demoted = sup | spam
+    kept_order = [
+        *prioritized,
+        *(cid for cid in all_ids if cid not in used and cid not in demoted),
+    ]
+    if not prune_superseded:
+        kept_order.extend(cid for cid in all_ids if cid in sup and cid not in used)
+
+    if prune_superseded:
+        denom = max(1, len(kept_order) - 1)
+        scores_by_id = {
+            cid: (1.0 if len(kept_order) == 1 else 1.0 - (0.95 * rank / denom)) for rank, cid in enumerate(kept_order)
+        }
+        for cid in demoted:
+            if cid not in used:
+                scores_by_id[cid] = 0.0
+    else:
+        full_order = [
+            *kept_order,
+            *(cid for cid in all_ids if cid in spam and cid not in used),
+        ]
+        denom = max(1, len(full_order) - 1)
+        scores_by_id = {cid: 1.0 - (rank / denom) for rank, cid in enumerate(full_order)}
+
+    return [scores_by_id.get(cid, 0.0) for cid in all_ids], False
+
+
 class CascadingCrossEncoder(CrossEncoderModel):
     """Two-speed reranking funnel: fast Stage-1 scorer (e.g. jev-1.14) -> Stage-2 LLM."""
 
@@ -162,11 +357,20 @@ class CascadingCrossEncoder(CrossEncoderModel):
         *,
         funnel_top_k: int = 64,
         skip_margin: float = 0.0,
+        tie_break_rrf_weight: float = 0.0,
+        tie_break_recency_weight: float = 0.0,
+        adaptive_tie_cap: int = 0,
+        stage2_doc_transformer: Callable[[str, list[int], list[str], list[float]], list[str]] | None = None,
     ) -> None:
         self.stage1 = stage1
         self.stage2 = stage2
         self.funnel_top_k = max(1, int(funnel_top_k))
         self.skip_margin = max(0.0, float(skip_margin))
+        self.tie_break_rrf_weight = max(0.0, float(tie_break_rrf_weight))
+        self.tie_break_recency_weight = max(0.0, float(tie_break_recency_weight))
+        self.adaptive_tie_cap = max(0, int(adaptive_tie_cap))
+        self.stage2_doc_transformer = stage2_doc_transformer
+        self.last_surviving_counts: list[int] = []
 
     @property
     def provider_name(self) -> str:
@@ -189,6 +393,7 @@ class CascadingCrossEncoder(CrossEncoderModel):
             groups.setdefault(query, []).append(index)
 
         out_scores: list[float] = [0.0] * len(pairs)
+        self.last_surviving_counts = []
         hard_prune = bool(self.prunes_candidates)
         all_metas = rerank_candidate_metadata.get()
         metas_aligned = all_metas is not None and len(all_metas) == len(pairs)
@@ -196,13 +401,24 @@ class CascadingCrossEncoder(CrossEncoderModel):
         for query, group_indices in groups.items():
             count = len(group_indices)
             group_pairs = [pairs[i] for i in group_indices]
+            group_metas = [all_metas[i] for i in group_indices] if metas_aligned else None
 
             if count <= self.funnel_top_k:
-                sub_token = (
-                    rerank_candidate_metadata.set([all_metas[i] for i in group_indices]) if metas_aligned else None
+                transformed_docs = (
+                    self.stage2_doc_transformer(
+                        query,
+                        list(range(count)),
+                        [doc for _, doc in group_pairs],
+                        [1.0] * count,
+                    )
+                    if self.stage2_doc_transformer is not None
+                    else [doc for _, doc in group_pairs]
                 )
+                sub_pairs = [(query, doc) for doc in transformed_docs]
+                self.last_surviving_counts.append(count)
+                sub_token = rerank_candidate_metadata.set(group_metas) if group_metas is not None else None
                 try:
-                    s2 = await self.stage2.predict(group_pairs)
+                    s2 = await self.stage2.predict(sub_pairs)
                 finally:
                     if sub_token is not None:
                         rerank_candidate_metadata.reset(sub_token)
@@ -214,7 +430,12 @@ class CascadingCrossEncoder(CrossEncoderModel):
                 stage1_scores = await self.stage1.predict(group_pairs)
                 if len(stage1_scores) != count:
                     raise RuntimeError(f"stage1 returned {len(stage1_scores)} scores for {count} pairs")
-                ordered = sorted(range(count), key=lambda pos: stage1_scores[pos], reverse=True)
+                ordered = compute_tie_aware_stage1_order(
+                    stage1_scores,
+                    group_metas,
+                    rrf_weight=self.tie_break_rrf_weight,
+                    recency_weight=self.tie_break_recency_weight,
+                )
             except Exception as exc:
                 if not getattr(self.stage2, "fallback_on_error", True):
                     raise
@@ -235,11 +456,27 @@ class CascadingCrossEncoder(CrossEncoderModel):
                         out_scores[slot] = max(0.05, float(score)) if hard_prune else float(score)
                     continue
 
-            surviving = ordered[: self.funnel_top_k]
-            surviving_pairs = [group_pairs[pos] for pos in surviving]
+            surviving = select_funnel_slice(
+                ordered,
+                stage1_scores,
+                self.funnel_top_k,
+                adaptive_tie_cap=self.adaptive_tie_cap,
+            )
+            eff_top_k = len(surviving)
+            self.last_surviving_counts.append(eff_top_k)
+
+            surviving_docs = [group_pairs[pos][1] for pos in surviving]
+            if self.stage2_doc_transformer is not None:
+                surviving_docs = self.stage2_doc_transformer(
+                    query,
+                    surviving,
+                    surviving_docs,
+                    [float(s) for s in stage1_scores],
+                )
+            surviving_pairs = [(query, doc) for doc in surviving_docs]
             sub_token = (
-                rerank_candidate_metadata.set([all_metas[group_indices[pos]] for pos in surviving])
-                if metas_aligned
+                rerank_candidate_metadata.set([group_metas[pos] for pos in surviving])
+                if group_metas is not None
                 else None
             )
             try:
@@ -252,7 +489,7 @@ class CascadingCrossEncoder(CrossEncoderModel):
                 count,
                 ordered,
                 [float(s) for s in stage2_scores],
-                self.funnel_top_k,
+                eff_top_k,
                 hard_prune=hard_prune,
             )
             for slot, score in zip(group_indices, combined, strict=True):

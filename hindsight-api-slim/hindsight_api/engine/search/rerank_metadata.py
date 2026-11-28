@@ -47,6 +47,7 @@ class RerankCandidateMeta:
     tier: str | None = None
     status: str | None = None
     channels: tuple[str, ...] = ()
+    rrf_rank: int | None = None
 
 
 # Bound by CrossEncoderReranker._rerank() for pool-level listwise formatting and diversity
@@ -182,6 +183,7 @@ def build_candidate_meta(candidate: MergedCandidate) -> RerankCandidateMeta:
         tier=classify_source_tier(normalized_doc, r.metadata),
         status=extract_status_hint(r.metadata, r.text),
         channels=format_channel_summary(candidate.source_ranks),
+        rrf_rank=getattr(candidate, "rrf_rank", None),
     )
 
 
