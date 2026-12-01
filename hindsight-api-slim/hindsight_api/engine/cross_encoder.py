@@ -3355,10 +3355,15 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
                 cpu_mem_arena=member.flashrank_cpu_mem_arena,
                 batch_size=member.flashrank_batch_size,
             )
+        elif funnel_provider == "lexical-graph":
+            from .search.chunk_graph import LexicalGraphStage1CrossEncoder
+
+            stage1 = LexicalGraphStage1CrossEncoder()
         else:
             raise ValueError(
                 f"Unknown {member.env_name('LLM_MULTICRITERIA_FUNNEL_PROVIDER')}: {funnel_provider!r}. "
-                "Supported: 'openrouter', 'cohere', 'typesafe', 'decision_model', 'jina-mlx', 'onnx', 'flashrank'"
+                "Supported: 'openrouter', 'cohere', 'typesafe', 'decision_model', "
+                "'jina-mlx', 'onnx', 'flashrank', 'lexical-graph'"
             )
         return CascadingCrossEncoder(
             stage1,

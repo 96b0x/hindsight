@@ -214,3 +214,73 @@ def stitch_adjacent_chunk_window(
     if chosen_label == "prev":
         return f"[Adjacent chunk]\n{snippet}\n\n{base}"
     return f"{base}\n[Adjacent chunk]\n{snippet}"
+
+
+def stitch_complementary_section_window(
+    primary_text: str,
+    sections: Sequence[tuple[str, str]],
+    primary_idx: int,
+    query_terms: set[str],
+    *,
+    seen_indices: set[int] | None = None,
+    neighbor_char_cap: int = 600,
+    idf_weights: Mapping[str, float] | None = None,
+    locality_bonus: float = 1.15,
+) -> tuple[str, int | None]:
+    """Attach the strongest complementary section (adjacent or non-adjacent) in the same document.
+
+    Prefers sections covering query terms missing from ``primary_text`` while preserving an
+    adjacent locality bonus so contiguous sections win ties cleanly.
+    """
+    base = (primary_text or "").strip()
+    if neighbor_char_cap <= 0 or not sections or not query_terms:
+        return base, None
+
+    blocked = set(seen_indices or ())
+    blocked.add(primary_idx)
+    primary_toks = set(tokenize_terms(base))
+    missing_terms = query_terms - primary_toks
+
+    best_key: tuple[int, float, float, int, int] | None = None
+    best_idx: int | None = None
+    best_text = ""
+
+    for idx, (heading, body) in enumerate(sections):
+        if idx in blocked:
+            continue
+        raw = (body or "").strip()
+        if not raw:
+            continue
+        toks = set(tokenize_terms(f"{heading}\n{raw}"))
+        total_overlap = toks & query_terms
+        if not total_overlap:
+            continue
+
+        is_adj = 1 if abs(idx - primary_idx) == 1 else 0
+        mult = locality_bonus if is_adj else 1.0
+        missing_score = sum(_term_weight(t, idf_weights) for t in (toks & missing_terms)) * mult
+        total_score = sum(_term_weight(t, idf_weights) for t in total_overlap) * mult
+        adj_pref = 2 if idx == primary_idx + 1 else (1 if idx == primary_idx - 1 else 0)
+        cand_key = (is_adj, missing_score, total_score, adj_pref, -idx)
+        if best_key is None or cand_key > best_key:
+            best_key = cand_key
+            best_idx = idx
+            best_text = raw
+
+    if best_idx is None or not best_text:
+        return base, None
+
+    target_terms = missing_terms if any(t in missing_terms for t in tokenize_terms(best_text)) else query_terms
+    snippet = extract_query_centered_window(
+        best_text,
+        target_terms,
+        anchor_terms=query_terms,
+        idf_weights=idf_weights,
+        max_chars=neighbor_char_cap,
+    )
+    if not snippet:
+        return base, None
+    label = "[Adjacent chunk]" if abs(best_idx - primary_idx) == 1 else "[Sibling section]"
+    if best_idx < primary_idx and abs(best_idx - primary_idx) == 1:
+        return f"{label}\n{snippet}\n\n{base}", best_idx
+    return f"{base}\n{label}\n{snippet}", best_idx
