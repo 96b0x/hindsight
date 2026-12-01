@@ -192,24 +192,49 @@ class TrimmedCandidates:
     dropped: int
 
 
+_ARM_RANK_KEYS = ("semantic_rank", "bm25_rank", "graph_rank", "temporal_rank", "chunk_bm25_rank")
+
+
 def trim_merged_candidates(
     candidates: list[MergedCandidate],
     max_candidates: int,
     boosts: dict[str, str],
+    *,
+    per_arm_floor: int = 0,
 ) -> TrimmedCandidates:
-    """Keep the pre-rerank budget, promoting boosted arms in rank space.
-
-    When the pool does not exceed ``max_candidates`` the same list is returned
-    and nothing is sorted: the boost does not run and does not rewrite
-    ``rrf_score``. When it does exceed the cap, candidates are ordered by
-    :func:`boosted_rrf_score` and the tail is dropped. ``rrf_score`` itself is
-    left as fusion wrote it.
-    """
+    """Keep the pre-rerank budget, promoting boosted arms and optional per-arm heads."""
     if len(candidates) <= max_candidates:
         return TrimmedCandidates(kept=candidates, dropped=0)
-    candidates.sort(key=lambda mc: boosted_rrf_score(mc, boosts), reverse=True)
-    dropped = len(candidates) - max_candidates
-    return TrimmedCandidates(kept=candidates[:max_candidates], dropped=dropped)
+    if max_candidates <= 0:
+        return TrimmedCandidates(kept=[], dropped=len(candidates))
+
+    ranked = sorted(candidates, key=lambda mc: boosted_rrf_score(mc, boosts), reverse=True)
+    if per_arm_floor <= 0:
+        kept = ranked[:max_candidates]
+        return TrimmedCandidates(kept=kept, dropped=len(candidates) - len(kept))
+
+    reserved_ids: set[str] = set()
+    for rank_key in _ARM_RANK_KEYS:
+        arm_sorted = sorted(
+            (mc for mc in candidates if rank_key in mc.source_ranks),
+            key=lambda mc: (mc.source_ranks[rank_key], -boosted_rrf_score(mc, boosts)),
+        )
+        added = 0
+        for mc in arm_sorted:
+            if len(reserved_ids) >= max_candidates or added >= per_arm_floor:
+                break
+            if mc.retrieval.id not in reserved_ids:
+                reserved_ids.add(mc.retrieval.id)
+                added += 1
+
+    kept_ids = set(reserved_ids)
+    for mc in ranked:
+        if len(kept_ids) >= max_candidates:
+            break
+        kept_ids.add(mc.retrieval.id)
+
+    kept = [mc for mc in ranked if mc.retrieval.id in kept_ids]
+    return TrimmedCandidates(kept=kept, dropped=len(candidates) - len(kept))
 
 
 def stage2_passthrough(reranking: str, provider_name: str | None) -> bool:
