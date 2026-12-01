@@ -26,6 +26,15 @@ _FULL_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 
+_HEAD_INTENT_RE = re.compile(
+    r"(?:"
+    r"\b(?:current(?:ly)?|active|status|latest|right\s+now|default|what\s+do\s+i\s+use|"
+    r"prefer(?:red|ence)?|nowadays|now\s+use)\b"
+    r"|сейчас|текущ\w*|статус\w*|актуальн\w*"
+    r")",
+    re.IGNORECASE,
+)
+
 _DEEP_STAGE2_RE = re.compile(
     r"(?:"
     r"\b(?:before|after|yesterday|last\s+\w+|why|not|except|compare|current(?:ly)?|status|latest)\b"
@@ -38,16 +47,17 @@ _DEEP_STAGE2_RE = re.compile(
 def classify_query_intent(query: str) -> Literal["head", "full"]:
     """Classify recall intent as current-state ('head') or historical/causal ('full').
 
-    Checks explicit historical/causal/comparison cues first and defaults to 'head'
-    otherwise so stale superseded claims can be pruned whenever a newer replacement
-    explicitly updates them in ``ranked``.
+    Checks causal/historical cues first and defaults to 'full' when ambiguous so
+    evolution or timeline evidence is never pruned aggressively.
     """
     text = (query or "").strip()
     if not text:
-        return "head"
+        return "full"
     if _FULL_INTENT_RE.search(text):
         return "full"
-    return "head"
+    if _HEAD_INTENT_RE.search(text):
+        return "head"
+    return "full"
 
 
 def resolve_query_intent(query: str, intent_mode: str) -> Literal["head", "full"] | None:

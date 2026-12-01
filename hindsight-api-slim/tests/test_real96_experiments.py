@@ -258,6 +258,14 @@ def test_chunk_window_extraction_section_selection_and_stitching():
     assert "320 seconds" in win
     assert len(win) <= 240
 
+    from hindsight_api.engine.search.chunk_window import extract_head_and_query_window
+
+    dated = "2026-10-14 Gateway Spec\n" + filler + "\n" + target + "\n" + tail
+    head_win = extract_head_and_query_window(dated, q_terms, head_chars=80, max_chars=240)
+    assert head_win.startswith("2026-10-14 Gateway Spec")
+    assert "320 seconds" in head_win
+    assert len(head_win) <= 240
+
     sections = [
         ("Intro", "Webhook service overview and general lifecycle notes."),
         ("Retry Policy", "Webhook dispatcher retry backoff cap is 320 seconds across three workers."),
@@ -327,11 +335,11 @@ async def test_diverse_funnel_slice_and_cascading_noncontiguous_alignment():
     assert out_scores[1] <= 0.20
 
 
-def test_classify_query_intent_defaults_to_head_and_preserves_full():
+def test_classify_query_intent_preserves_head_and_full_conservatively():
     from hindsight_api.engine.search.rerank_strategies import classify_query_intent
 
-    assert classify_query_intent("What port does Redis bind on?") == "head"
     assert classify_query_intent("What is my current editor status?") == "head"
+    assert classify_query_intent("What port does Redis bind on?") == "full"
     assert classify_query_intent("Why did we migrate away from Postgres?") == "full"
     assert classify_query_intent("History of API gateway versions") == "full"
 
