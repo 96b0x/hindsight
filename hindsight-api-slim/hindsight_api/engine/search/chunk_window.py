@@ -98,6 +98,57 @@ def extract_query_centered_window(
     return cleaned[best_start : best_start + max_chars].rstrip()
 
 
+def extract_head_and_query_window(
+    text: str,
+    query_terms: set[str],
+    *,
+    anchor_terms: set[str] | None = None,
+    idf_weights: Mapping[str, float] | None = None,
+    head_chars: int = 160,
+    max_chars: int = 500,
+) -> str:
+    """Keep leading header/date prefix intact when late-chunk query spans need extraction."""
+    cleaned = (text or "").strip()
+    if max_chars <= 0 or not cleaned:
+        return ""
+    if len(cleaned) <= max_chars:
+        return cleaned
+
+    anchors = anchor_terms or set()
+
+    def _span_score(span: str) -> float:
+        toks = set(tokenize_terms(span))
+        return sum(3.0 * _term_weight(t, idf_weights) for t in (toks & query_terms)) + sum(
+            0.4 * _term_weight(t, idf_weights) for t in (toks & anchors)
+        )
+
+    prefix = cleaned[:max_chars].rstrip()
+    best_span = extract_query_centered_window(
+        cleaned,
+        query_terms,
+        anchor_terms=anchors,
+        idf_weights=idf_weights,
+        max_chars=max_chars,
+    )
+    if _span_score(best_span) <= _span_score(prefix) + 1e-6:
+        return prefix
+
+    head = cleaned[:head_chars].rstrip()
+    tail_budget = max(0, max_chars - len(head) - 5)
+    if tail_budget < 80:
+        return prefix
+    tail_window = extract_query_centered_window(
+        cleaned[head_chars:],
+        query_terms,
+        anchor_terms=anchors,
+        idf_weights=idf_weights,
+        max_chars=tail_budget,
+    )
+    if not tail_window:
+        return prefix
+    return f"{head}\n...\n{tail_window}"[:max_chars].rstrip()
+
+
 def select_best_section_index(
     query_terms: set[str],
     fact_terms: set[str],
