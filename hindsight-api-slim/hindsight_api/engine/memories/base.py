@@ -3154,6 +3154,17 @@ class MemoriesExtension(Extension, ABC):
                     )
         return chunks_lookup
 
+    async def recall_adjacent_chunks(
+        self,
+        *,
+        backend,
+        fq_table,
+        bank_id: str,
+        doc_chunk_pairs: list[tuple[str, int]],
+    ) -> dict[tuple[str, int], Any]:
+        """Fetch neighboring ``(document_id, chunk_index)`` rows for stitchable top chunks."""
+        return {}
+
     async def recall_observation_sources(
         self, *, conn, fq_table, bank_id: str, observation_ids: list[uuid.UUID]
     ) -> dict[str, Any]:

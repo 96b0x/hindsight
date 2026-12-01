@@ -32,7 +32,9 @@ from ..db.ops_postgresql import PostgreSQLOps
 from ..retain.types import EmbeddingLike, EntityResolutionResult
 from ..schema import fq_store_table, fq_store_table_explicit
 from ..search.tags import TagGroup, TagsMatch
+from ..search.types import RetrievalResult
 from .base import (
+    GRAPH_SEED_LIMIT,
     AttachmentRef,
     BankContentCounts,
     DeletedDocument,
@@ -80,6 +82,49 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .pg.entity_resolver import EntityResolver
 
 logger = logging.getLogger(__name__)
+
+
+def _merge_hybrid_graph_seeds(
+    semantic_seeds: list[RetrievalResult],
+    bm25_results: list[RetrievalResult],
+    chunk_fts_results: list[RetrievalResult] | None = None,
+    *,
+    limit: int = GRAPH_SEED_LIMIT,
+    bm25_quota: int = 8,
+) -> list[RetrievalResult]:
+    """Blend semantic seeds with exact-match BM25 / chunk-FTS heads under a shared cap."""
+    if limit <= 0:
+        return []
+    lexical_pool: list[RetrievalResult] = [*bm25_results, *(chunk_fts_results or ())]
+    if not lexical_pool or bm25_quota <= 0:
+        return list(semantic_seeds[:limit])
+
+    sem_head = max(0, limit - bm25_quota)
+    merged: list[RetrievalResult] = []
+    seen_ids: set[str] = set()
+
+    for item in semantic_seeds[:sem_head]:
+        if item.id not in seen_ids:
+            merged.append(item)
+            seen_ids.add(item.id)
+
+    lex_added = 0
+    for item in lexical_pool:
+        if len(merged) >= limit or lex_added >= bm25_quota:
+            break
+        if item.id not in seen_ids:
+            merged.append(item)
+            seen_ids.add(item.id)
+            lex_added += 1
+
+    for item in semantic_seeds[sem_head:]:
+        if len(merged) >= limit:
+            break
+        if item.id not in seen_ids:
+            merged.append(item)
+            seen_ids.add(item.id)
+
+    return merged
 
 
 class PostgresMemories(MemoriesExtension):
@@ -231,6 +276,16 @@ class PostgresMemories(MemoriesExtension):
             assert retriever is not None  # only resolved when the arm is on
 
             async def _run_graph(ft: str) -> list:
+                raw_seeds = semantic_bm25[ft].graph_seeds
+                hybrid_seeds = (
+                    _merge_hybrid_graph_seeds(
+                        raw_seeds,
+                        semantic_bm25[ft].bm25,
+                        chunk_fts_by_ft.get(ft, []),
+                    )
+                    if raw_seeds is not None
+                    else None
+                )
                 retrieved = await retriever.retrieve(
                     pool=pool,
                     query_embedding_str=query_embedding,
@@ -243,7 +298,7 @@ class PostgresMemories(MemoriesExtension):
                     tag_groups=tag_groups,
                     created_after=created_after,
                     created_before=created_before,
-                    preselected_semantic_seeds=semantic_bm25[ft].graph_seeds,
+                    preselected_semantic_seeds=hybrid_seeds,
                 )
                 # Timings are diagnostics for the perf harness; this path drops them.
                 return retrieved.results
@@ -962,6 +1017,21 @@ class PostgresMemories(MemoriesExtension):
 
     async def recall_chunks(self, *, backend, fq_table, bank_id: str, chunk_ids: list[str]) -> dict[str, Any]:
         return await documents.recall_chunks(backend=backend, fq_table=fq_store_table, chunk_ids=chunk_ids)
+
+    async def recall_adjacent_chunks(
+        self,
+        *,
+        backend,
+        fq_table,
+        bank_id: str,
+        doc_chunk_pairs: list[tuple[str, int]],
+    ) -> dict[tuple[str, int], Any]:
+        return await documents.recall_adjacent_chunks(
+            backend=backend,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            doc_chunk_pairs=doc_chunk_pairs,
+        )
 
     async def recall_observation_sources(
         self, *, conn, fq_table, bank_id: str, observation_ids: list[uuid.UUID]

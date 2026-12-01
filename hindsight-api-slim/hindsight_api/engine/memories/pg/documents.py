@@ -174,6 +174,38 @@ async def recall_chunks(*, backend, fq_table: Callable[[str], str], chunk_ids: l
     return {row["chunk_id"]: row for row in chunks_rows}
 
 
+async def recall_adjacent_chunks(
+    *,
+    backend,
+    fq_table: Callable[[str], str],
+    bank_id: str,
+    doc_chunk_pairs: list[tuple[str, int]],
+) -> dict[tuple[str, int], Any]:
+    """Fetch adjacent chunks by ``(document_id, chunk_index)`` pairs in a single query."""
+    if not doc_chunk_pairs:
+        return {}
+    unique_pairs = list(dict.fromkeys((str(doc_id), int(idx)) for doc_id, idx in doc_chunk_pairs if idx >= 0))
+    if not unique_pairs:
+        return {}
+    doc_ids = [pair[0] for pair in unique_pairs]
+    chunk_indices = [pair[1] for pair in unique_pairs]
+    async with acquire_with_retry(backend) as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT c.chunk_id, c.chunk_text, c.chunk_index, c.document_id
+            FROM {fq_table("chunks")} c
+            JOIN unnest($2::text[], $3::int[]) AS req(document_id, chunk_index)
+              ON c.document_id = req.document_id
+             AND c.chunk_index = req.chunk_index
+            WHERE c.bank_id = $1
+            """,
+            bank_id,
+            doc_ids,
+            chunk_indices,
+        )
+    return {(str(row["document_id"]), int(row["chunk_index"])): row for row in rows}
+
+
 async def recall_observation_sources(
     *, conn, fq_table: Callable[[str], str], observation_ids: list[uuid.UUID]
 ) -> dict[str, Any]:

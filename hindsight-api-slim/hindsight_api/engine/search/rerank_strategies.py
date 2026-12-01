@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Literal
 
 from ..cross_encoder import CrossEncoderModel
+from .chunk_window import tokenize_terms
 from .rerank_metadata import RerankCandidateMeta, rerank_candidate_metadata
 
 logger = logging.getLogger(__name__)
@@ -20,15 +22,6 @@ _FULL_INTENT_RE = re.compile(
     r"before|used\s+to|migrated\s+from|when\s+did|what\s+changed|compare|evolution|"
     r"chronolog\w*|originally|root\s+cause)\b"
     r"|почему|истори\w*|раньше|когда\s+перешл\w*|что\s+изменил\w*|сравни\w*"
-    r")",
-    re.IGNORECASE,
-)
-
-_HEAD_INTENT_RE = re.compile(
-    r"(?:"
-    r"\b(?:current(?:ly)?|active|status|latest|right\s+now|default|what\s+do\s+i\s+use|"
-    r"prefer(?:red|ence)?|nowadays|now\s+use)\b"
-    r"|сейчас|текущ\w*|статус\w*|актуальн\w*"
     r")",
     re.IGNORECASE,
 )
@@ -45,17 +38,16 @@ _DEEP_STAGE2_RE = re.compile(
 def classify_query_intent(query: str) -> Literal["head", "full"]:
     """Classify recall intent as current-state ('head') or historical/causal ('full').
 
-    Checks causal/historical cues first and defaults to 'full' when ambiguous so
-    evolution or timeline evidence is never pruned aggressively.
+    Checks explicit historical/causal/comparison cues first and defaults to 'head'
+    otherwise so stale superseded claims can be pruned whenever a newer replacement
+    explicitly updates them in ``ranked``.
     """
     text = (query or "").strip()
     if not text:
-        return "full"
+        return "head"
     if _FULL_INTENT_RE.search(text):
         return "full"
-    if _HEAD_INTENT_RE.search(text):
-        return "head"
-    return "full"
+    return "head"
 
 
 def resolve_query_intent(query: str, intent_mode: str) -> Literal["head", "full"] | None:
@@ -124,12 +116,18 @@ def combine_cascade_scores(
     funnel_top_k: int,
     *,
     hard_prune: bool,
+    surviving_indices: Sequence[int] | None = None,
 ) -> list[float]:
     """Map Stage-2 kept [0.25, 1.0], Stage-1 tail [0.0/0.05, 0.20], and pruned [0.0] to input order."""
     if count <= 0:
         return []
-    surviving = stage1_ordered[:funnel_top_k]
-    tail = stage1_ordered[funnel_top_k:]
+    if surviving_indices is None:
+        surviving = stage1_ordered[:funnel_top_k]
+        tail = stage1_ordered[funnel_top_k:]
+    else:
+        surviving = list(surviving_indices)
+        surviving_set = set(surviving)
+        tail = [orig_idx for orig_idx in stage1_ordered if orig_idx not in surviving_set]
 
     scores_out = [0.0] * count
     kept_positions = [pos for pos, s in enumerate(stage2_surviving_scores) if not (hard_prune and s <= 0.0)]
@@ -221,6 +219,209 @@ def select_funnel_slice(
         while k < cap and abs(float(stage1_scores[ordered_indices[k]]) - boundary_score) <= tie_eps:
             k += 1
     return list(ordered_indices[:k])
+
+
+def _extract_arm_rank(
+    idx: int,
+    meta: RerankCandidateMeta | None,
+    source_ranks: Mapping[str, int] | None,
+    *,
+    rank_key: str,
+    channel_prefix: str,
+) -> int | None:
+    if source_ranks is not None:
+        raw = source_ranks.get(rank_key)
+        if isinstance(raw, int) and raw > 0:
+            return raw
+    if meta is not None:
+        for entry in meta.channels:
+            if entry.startswith(channel_prefix):
+                try:
+                    return int(entry[len(channel_prefix) :])
+                except ValueError:
+                    continue
+    return None
+
+
+def select_diverse_funnel_slice(
+    query: str,
+    docs: Sequence[str],
+    ordered_indices: Sequence[int],
+    stage1_scores: Sequence[float],
+    metas: Sequence[RerankCandidateMeta] | None = None,
+    *,
+    funnel_top_k: int = 36,
+    adaptive_tie_cap: int = 48,
+    tie_eps: float = 1e-6,
+    extra_diverse_slots: int = 4,
+    min_extra_s1: float = 0.25,
+    place_extras_at_end: bool = True,
+    source_ranks_list: Sequence[Mapping[str, int]] | None = None,
+) -> list[int]:
+    """Build a chunk-deduped core slice plus submodular xQuAD and multi-arm unseen-doc extras."""
+    total = len(ordered_indices)
+    if total == 0:
+        return []
+
+    target_k = min(total, max(1, int(funnel_top_k)))
+    cap = min(total, max(target_k, int(adaptive_tie_cap))) if adaptive_tie_cap > 0 else target_k
+
+    def _meta_at(idx: int) -> RerankCandidateMeta | None:
+        return metas[idx] if (metas is not None and 0 <= idx < len(metas)) else None
+
+    # Pass 1: chunk-deduped core slice (never drops distinct sections of the same doc).
+    deduped_pool: list[int] = []
+    deferred_dup_chunks: list[int] = []
+    seen_chunks: set[str] = set()
+    for idx in ordered_indices:
+        meta = _meta_at(idx)
+        chunk_id = meta.chunk_id if meta is not None else None
+        if chunk_id and chunk_id in seen_chunks:
+            deferred_dup_chunks.append(idx)
+            continue
+        deduped_pool.append(idx)
+        if chunk_id:
+            seen_chunks.add(chunk_id)
+
+    if len(deduped_pool) < target_k:
+        deduped_pool.extend(deferred_dup_chunks[: target_k - len(deduped_pool)])
+
+    core_count = min(len(deduped_pool), target_k)
+    if cap > core_count and core_count < len(deduped_pool):
+        boundary = float(stage1_scores[deduped_pool[core_count - 1]])
+        while core_count < min(len(deduped_pool), cap) and (
+            abs(float(stage1_scores[deduped_pool[core_count]]) - boundary) <= tie_eps
+        ):
+            core_count += 1
+    core_slice = deduped_pool[:core_count]
+
+    if extra_diverse_slots <= 0 or len(core_slice) >= total:
+        return core_slice
+
+    # Pass 2: select up to extra_diverse_slots unseen-doc candidates via xQuAD + multi-arm heads.
+    chosen_set = set(core_slice)
+    seen_docs: set[str] = set()
+    for idx in core_slice:
+        meta = _meta_at(idx)
+        if meta is not None and meta.normalized_doc:
+            seen_docs.add(meta.normalized_doc)
+
+    q_toks = list(dict.fromkeys(tokenize_terms(query)))
+    q_set = set(q_toks)
+    cand_toks: list[set[str]] = []
+    df: Counter[str] = Counter()
+    for idx in range(len(docs)):
+        meta = _meta_at(idx)
+        doc_hint = meta.normalized_doc if (meta is not None and meta.normalized_doc) else ""
+        toks = set(tokenize_terms(f"{docs[idx]} {doc_hint}"))
+        cand_toks.append(toks)
+        for tok in q_set & toks:
+            df[tok] += 1
+    n_pool = max(1, len(docs))
+    q_idf = {tok: math.log((n_pool + 1.0) / (df[tok] + 1.0)) + 0.5 for tok in q_toks}
+
+    term_cov: Counter[str] = Counter()
+    for idx in core_slice:
+        for tok in cand_toks[idx] & q_set:
+            term_cov[tok] += 1
+
+    extras: list[int] = []
+    xquad_quota = max(1, extra_diverse_slots - (extra_diverse_slots // 2))
+    arm_quota = extra_diverse_slots - xquad_quota
+
+    def _can_pick_extra(idx: int) -> bool:
+        if idx in chosen_set or float(stage1_scores[idx]) < min_extra_s1:
+            return False
+        meta = _meta_at(idx)
+        if meta is not None and meta.normalized_doc and meta.normalized_doc in seen_docs:
+            return False
+        return True
+
+    def _mark_extra(idx: int) -> None:
+        extras.append(idx)
+        chosen_set.add(idx)
+        meta = _meta_at(idx)
+        if meta is not None and meta.normalized_doc:
+            seen_docs.add(meta.normalized_doc)
+        for tok in cand_toks[idx] & q_set:
+            term_cov[tok] += 1
+
+    # 2a. Greedy submodular xQuAD marginal query-term coverage.
+    if q_set:
+        for _ in range(xquad_quota):
+            best_idx: int | None = None
+            best_score = 0.0
+            for idx in ordered_indices:
+                if not _can_pick_extra(idx):
+                    continue
+                gain = sum(q_idf[tok] / (1.0 + term_cov[tok]) for tok in (cand_toks[idx] & q_set))
+                if gain <= 0.0:
+                    continue
+                score = gain * (0.25 + 0.75 * max(0.0, float(stage1_scores[idx])))
+                if score > best_score:
+                    best_score = score
+                    best_idx = idx
+            if best_idx is None:
+                break
+            _mark_extra(best_idx)
+
+    # 2b. Round-robin multi-arm head protection (RRF, Graph, Semantic, BM25).
+    def _sr_at(idx: int) -> Mapping[str, int] | None:
+        return source_ranks_list[idx] if (source_ranks_list is not None and 0 <= idx < len(source_ranks_list)) else None
+
+    rrf_queue = sorted(
+        ordered_indices,
+        key=lambda idx: (
+            m.rrf_rank
+            if ((m := _meta_at(idx)) is not None and m.rrf_rank is not None and m.rrf_rank > 0)
+            else total + idx
+        ),
+    )
+    arm_queues = [rrf_queue]
+    for rank_key, prefix in (
+        ("graph_rank", "graph#"),
+        ("semantic_rank", "sem#"),
+        ("bm25_rank", "bm25#"),
+    ):
+        ranked_with_pos: list[tuple[int, int]] = []
+        for idx in ordered_indices:
+            r = _extract_arm_rank(idx, _meta_at(idx), _sr_at(idx), rank_key=rank_key, channel_prefix=prefix)
+            if r is not None:
+                ranked_with_pos.append((r, idx))
+        if ranked_with_pos:
+            ranked_with_pos.sort()
+            arm_queues.append([idx for _, idx in ranked_with_pos])
+
+    ptrs = [0] * len(arm_queues)
+    while len(extras) < extra_diverse_slots and len(extras) < xquad_quota + arm_quota:
+        progressed = False
+        for q_pos, queue in enumerate(arm_queues):
+            if len(extras) >= extra_diverse_slots:
+                break
+            while ptrs[q_pos] < len(queue):
+                cand_idx = queue[ptrs[q_pos]]
+                ptrs[q_pos] += 1
+                if not _can_pick_extra(cand_idx):
+                    continue
+                _mark_extra(cand_idx)
+                progressed = True
+                break
+        if not progressed:
+            break
+
+    # Backfill remaining extra slots from either multi-arm or Stage-1 unseen docs if needed.
+    if len(extras) < extra_diverse_slots:
+        for idx in ordered_indices:
+            if len(extras) >= extra_diverse_slots:
+                break
+            if _can_pick_extra(idx):
+                _mark_extra(idx)
+
+    if not extras:
+        return core_slice
+    if place_extras_at_end:
+        return [*core_slice, *extras]
+    return [*extras, *core_slice]
 
 
 def compute_adaptive_window_budgets(
@@ -360,6 +561,9 @@ class CascadingCrossEncoder(CrossEncoderModel):
         tie_break_rrf_weight: float = 0.0,
         tie_break_recency_weight: float = 0.0,
         adaptive_tie_cap: int = 0,
+        extra_diverse_slots: int = 0,
+        min_extra_s1: float = 0.25,
+        place_extras_at_end: bool = True,
         stage2_doc_transformer: Callable[[str, list[int], list[str], list[float]], list[str]] | None = None,
     ) -> None:
         self.stage1 = stage1
@@ -369,6 +573,9 @@ class CascadingCrossEncoder(CrossEncoderModel):
         self.tie_break_rrf_weight = max(0.0, float(tie_break_rrf_weight))
         self.tie_break_recency_weight = max(0.0, float(tie_break_recency_weight))
         self.adaptive_tie_cap = max(0, int(adaptive_tie_cap))
+        self.extra_diverse_slots = max(0, int(extra_diverse_slots))
+        self.min_extra_s1 = float(min_extra_s1)
+        self.place_extras_at_end = bool(place_extras_at_end)
         self.stage2_doc_transformer = stage2_doc_transformer
         self.last_surviving_counts: list[int] = []
 
@@ -456,12 +663,26 @@ class CascadingCrossEncoder(CrossEncoderModel):
                         out_scores[slot] = max(0.05, float(score)) if hard_prune else float(score)
                     continue
 
-            surviving = select_funnel_slice(
-                ordered,
-                stage1_scores,
-                self.funnel_top_k,
-                adaptive_tie_cap=self.adaptive_tie_cap,
-            )
+            if self.extra_diverse_slots > 0:
+                surviving = select_diverse_funnel_slice(
+                    query,
+                    [doc for _, doc in group_pairs],
+                    ordered,
+                    stage1_scores,
+                    group_metas,
+                    funnel_top_k=self.funnel_top_k,
+                    adaptive_tie_cap=self.adaptive_tie_cap,
+                    extra_diverse_slots=self.extra_diverse_slots,
+                    min_extra_s1=self.min_extra_s1,
+                    place_extras_at_end=self.place_extras_at_end,
+                )
+            else:
+                surviving = select_funnel_slice(
+                    ordered,
+                    stage1_scores,
+                    self.funnel_top_k,
+                    adaptive_tie_cap=self.adaptive_tie_cap,
+                )
             eff_top_k = len(surviving)
             self.last_surviving_counts.append(eff_top_k)
 
@@ -491,6 +712,7 @@ class CascadingCrossEncoder(CrossEncoderModel):
                 [float(s) for s in stage2_scores],
                 eff_top_k,
                 hard_prune=hard_prune,
+                surviving_indices=surviving,
             )
             for slot, score in zip(group_indices, combined, strict=True):
                 out_scores[slot] = score

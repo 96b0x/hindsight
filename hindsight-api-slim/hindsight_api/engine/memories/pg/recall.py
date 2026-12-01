@@ -10,12 +10,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ....config import get_config
+from ....schema_context import get_current_schema
 from ...db.ops import UpdatedWindow
 
 # The guard-free resolver under the name every pg/ function uses: these arms are the
 # Postgres store's recall, so the store tables are its own (#4969).
 from ...schema import fq_store_table as fq_table
-from ...search.bm25_term_selection import build_bm25_query_text
+from ...search.bm25_term_selection import build_bm25_query_text, select_selective_bm25_tokens
 from ...search.retrieval import tokenize_query
 from ...search.tags import TagGroup, TagsMatch, build_tag_groups_where_clause, build_tags_where_clause_simple
 from ...search.types import RetrievalResult
@@ -331,8 +332,22 @@ async def retrieve_raw_chunk_fts_sql(
         return result_by_ft
 
     dedup_tokens = list(dict.fromkeys(raw_tokens))
-    if config.bm25_max_query_terms > 0:
-        dedup_tokens = dedup_tokens[: config.bm25_max_query_terms]
+    max_terms = config.bm25_max_query_terms
+    if max_terms > 0 and len(dedup_tokens) > max_terms:
+        if config.bm25_selective_terms:
+            try:
+                dedup_tokens = await select_selective_bm25_tokens(
+                    conn,
+                    dedup_tokens,
+                    schema=get_current_schema(),
+                    table="memory_units",
+                    language=config.text_search_extension_native_language,
+                    max_terms=max_terms,
+                )
+            except Exception:
+                dedup_tokens = dedup_tokens[:max_terms]
+        else:
+            dedup_tokens = dedup_tokens[:max_terms]
     or_query = " | ".join(dedup_tokens)
     bm25_language = config.text_search_extension_native_language
 

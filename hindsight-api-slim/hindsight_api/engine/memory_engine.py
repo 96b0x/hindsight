@@ -11424,20 +11424,74 @@ class MemoryEngine(MemoryEngineInterface):
                             cid: row for cid, row in chunks_lookup.items() if row["document_id"] in _visible_docs
                         }
 
+                    # Optionally fetch immediate neighbors for the top-3 chunks in a single query.
+                    adj_lookup: dict[tuple[str, int], Any] = {}
+                    query_terms_for_chunks: set[str] | None = None
+                    stitch_enabled = get_config().recall_stitch_adjacent_chunks
+                    if stitch_enabled and chunks_lookup:
+                        from .search.chunk_window import tokenize_terms
+
+                        query_terms_for_chunks = set(tokenize_terms(request.query))
+                        top_stitch_pairs: list[tuple[str, int]] = []
+                        for cid in chunk_ids_ordered[:3]:
+                            r_top = chunks_lookup.get(cid)
+                            if r_top is None:
+                                continue
+                            doc_id = r_top["document_id"]
+                            c_idx = r_top["chunk_index"]
+                            if doc_id is not None and isinstance(c_idx, int):
+                                if c_idx > 0:
+                                    top_stitch_pairs.append((str(doc_id), c_idx - 1))
+                                top_stitch_pairs.append((str(doc_id), c_idx + 1))
+                        if top_stitch_pairs:
+                            adj_lookup = await _chunk_store.recall_adjacent_chunks(
+                                backend=backend,
+                                fq_table=fq_table,
+                                bank_id=request.bank_id,
+                                doc_chunk_pairs=top_stitch_pairs,
+                            )
+
                     # Process chunks in relevance order, respecting token budget
-                    for chunk_id in chunk_ids_ordered:
+                    for rank_idx, chunk_id in enumerate(chunk_ids_ordered):
                         if chunk_id not in chunks_lookup:
                             continue
 
                         row = chunks_lookup[chunk_id]
                         chunk_text = cast(str, row["chunk_text"])
+                        if stitch_enabled and rank_idx < 3 and adj_lookup:
+                            from .search.chunk_window import stitch_adjacent_chunk_window, tokenize_terms
+
+                            if query_terms_for_chunks is None:
+                                query_terms_for_chunks = set(tokenize_terms(request.query))
+                            doc_id = row["document_id"]
+                            c_idx = row["chunk_index"]
+                            if doc_id is not None and isinstance(c_idx, int):
+                                prev_row = adj_lookup.get((str(doc_id), c_idx - 1))
+                                next_row = adj_lookup.get((str(doc_id), c_idx + 1))
+                                chunk_text = stitch_adjacent_chunk_window(
+                                    chunk_text,
+                                    cast(str, prev_row["chunk_text"]) if prev_row is not None else None,
+                                    cast(str, next_row["chunk_text"]) if next_row is not None else None,
+                                    query_terms_for_chunks,
+                                    neighbor_char_cap=600,
+                                )
+
                         chunk_tokens = count_tokens(chunk_text)
 
                         if total_chunk_tokens + chunk_tokens > request.max_chunk_tokens:
                             remaining_tokens = request.max_chunk_tokens - total_chunk_tokens
                             if remaining_tokens > 0:
+                                from .search.chunk_window import extract_query_centered_window, tokenize_terms
+
+                                if query_terms_for_chunks is None:
+                                    query_terms_for_chunks = set(tokenize_terms(request.query))
+                                centered_span = extract_query_centered_window(
+                                    chunk_text,
+                                    query_terms_for_chunks,
+                                    max_chars=max(200, remaining_tokens * 5),
+                                )
                                 # Only now are the ids needed — the fits-in-budget path above never builds them.
-                                truncated_text = truncate_to_tokens(chunk_text, remaining_tokens).text
+                                truncated_text = truncate_to_tokens(centered_span, remaining_tokens).text
                                 chunks_dict[chunk_id] = ChunkInfo(
                                     chunk_text=truncated_text, chunk_index=row["chunk_index"], truncated=True
                                 )

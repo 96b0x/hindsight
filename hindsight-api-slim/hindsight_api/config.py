@@ -1305,6 +1305,7 @@ ENV_BM25_SELECTIVE_TERMS = "HINDSIGHT_API_BM25_SELECTIVE_TERMS"
 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ"
 ENV_ENABLE_RAW_CHUNK_FTS = "HINDSIGHT_API_ENABLE_RAW_CHUNK_FTS"
 ENV_RAW_CHUNK_FTS_LIMIT = "HINDSIGHT_API_RAW_CHUNK_FTS_LIMIT"
+ENV_RECALL_STITCH_ADJACENT_CHUNKS = "HINDSIGHT_API_RECALL_STITCH_ADJACENT_CHUNKS"
 ENV_RECALL_MAX_CANDIDATES_PER_SOURCE = "HINDSIGHT_API_RECALL_MAX_CANDIDATES_PER_SOURCE"
 # Per-strategy recall boost. Prioritises specific retrieval arms (semantic,
 # bm25, graph, temporal) on recall via a human priority level — e.g.
@@ -1621,6 +1622,7 @@ DEFAULT_BM25_SELECTIVE_TERMS = True
 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = 1.0
 DEFAULT_ENABLE_RAW_CHUNK_FTS = False
 DEFAULT_RAW_CHUNK_FTS_LIMIT = 25
+DEFAULT_RECALL_STITCH_ADJACENT_CHUNKS = False
 # Per-source candidate cap applied to each retrieval arm (semantic, BM25, graph,
 # temporal) before RRF, so a single over-expanding backend cannot fill the
 # reranker's global candidate budget on its own. 0 disables the cap.
@@ -4563,6 +4565,7 @@ class HindsightConfig:
     text_search_extension_native_max_term_doc_freq: float = DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ
     enable_raw_chunk_fts: bool = DEFAULT_ENABLE_RAW_CHUNK_FTS
     raw_chunk_fts_limit: int = DEFAULT_RAW_CHUNK_FTS_LIMIT
+    recall_stitch_adjacent_chunks: bool = DEFAULT_RECALL_STITCH_ADJACENT_CHUNKS
 
     # Webhook SSRF hardening (static, server-level only — deliberately NOT
     # per-bank configurable: a tenant must not be able to re-open the private
@@ -5847,6 +5850,9 @@ class HindsightConfig:
                 ENV_RAW_CHUNK_FTS_LIMIT,
                 os.getenv(ENV_RAW_CHUNK_FTS_LIMIT),
                 DEFAULT_RAW_CHUNK_FTS_LIMIT,
+            ),
+            recall_stitch_adjacent_chunks=_parse_boolean_env(
+                ENV_RECALL_STITCH_ADJACENT_CHUNKS, DEFAULT_RECALL_STITCH_ADJACENT_CHUNKS
             ),
             recall_max_candidates_per_source=int(
                 os.getenv(ENV_RECALL_MAX_CANDIDATES_PER_SOURCE, str(DEFAULT_RECALL_MAX_CANDIDATES_PER_SOURCE))
