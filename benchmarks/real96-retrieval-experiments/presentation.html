@@ -638,54 +638,54 @@
       <header class="s-head">
         <div class="eyebrow">
           <span>Hindsight · 96-Case Real-Corpus Retrieval Experiments</span>
-          <span class="eyebrow-tag">33 Arms (v1 + v2) · Frozen 986-Doc Snapshot · Blind 8k Judge</span>
+          <span class="eyebrow-tag">42 Arms (v1 + v2 + v3) · Frozen 985-Doc Chunk-Graph · Blind 8k Judge</span>
         </div>
-        <h1>Zero-cost v2 upgrades push 8k completeness to 74.2% (+14.6pp vs v1 LLM) &amp; cut cost 3.9× to $0.88/1k</h1>
-        <p class="lede">Building on our v1 funnel (<code>Exp 1a Raw500</code>: <code>66.3%</code> at <code>$3.44/1k</code>), <strong>Real96 v2</strong> adds Phase A neighbor stitching + Phase B diverse head-preserving funnel (<strong><code>74.2%</code> 8k / <code>78.6%</code> 16k</strong> at <code>$3.49/1k</code>, <code>+7/-0</code>) and Phase D local <code>Jina-MLX</code> Stage-1 (<code>$0.88/1k</code> → <code>68.5%</code> 8k; <code>$0.00/1k</code> standalone → <code>59.6%</code>).</p>
+        <h1>Chunk-Graph hits 79.8% at 16k &amp; pure-Python Durable-Object Stage-1 matches paid reranking in 16ms ($0 MLX)</h1>
+        <p class="lede"><strong>Real96 v3</strong> builds a zero-GPU <code>ChunkGraph</code> (<code>23,579</code> chunks, <code>2,996</code> explicit links) and pure-Python <code>LexicalGraphStage1</code>: lifting <code>16k</code> peak to <strong><code>79.8%</code></strong> (<code>$0</code> added cost), hitting <strong><code>60.7%</code> <code>Src@1</code></strong>, and delivering <strong><code>69.7%</code> 8k / <code>76.4%</code> 16k</strong> at <strong><code>$1.08/1k</code></strong> &amp; <code>2.63s</code> with <strong>zero MLX / zero ONNX / zero GPU</strong>.</p>
       </header>
 
       <div class="s-body">
         <div class="kpi-grid">
           <div class="card teal-box">
-            <span class="card-kicker">Peak Accuracy · v2 Stack</span>
-            <div class="kpi-num">74.2%</div>
-            <div class="kpi-label">8k Complete (<code>v2-b-clean-abs-glm-low</code>)</div>
-            <p class="kpi-delta"><span class="good-text">+7.9pp vs v1 Exp 1a</span> · <strong>+7 rescued / 0 regressed</strong> (16k = <strong>78.6%</strong>, +9/-0) · 4k = <strong>61.8%</strong></p>
+            <span class="card-kicker">Peak Accuracy · Chunk-Graph</span>
+            <div class="kpi-num">74.2% / 79.8%</div>
+            <div class="kpi-label">8k / 16k Complete (<code>+V3CG</code>)</div>
+            <p class="kpi-delta"><span class="good-text">71/89 at 16k (+1.2pp vs v2)</span> · <code>v3-cloud-cg-luna</code> hits <strong>74.2% 8k</strong> at <strong>$3.09/1k</strong> · <strong>0</strong> regressed</p>
           </div>
           <div class="card featured">
-            <span class="card-kicker">Local Stage-1 Cost Frontier</span>
-            <div class="kpi-num">$0.88/1k</div>
-            <div class="kpi-label">3.9× Cheaper (<code>Jina-MLX + Luna</code>)</div>
-            <p class="kpi-delta"><span class="accent-text">68.5% 8k / 73.0% 16k</span> (beats v1 Exp 1a) · <strong>$0.00/1k</strong> standalone = <strong>59.6%</strong> 8k · <strong>0</strong> fallbacks</p>
+            <span class="card-kicker">Zero-GPU Durable-Object Track</span>
+            <div class="kpi-num">$1.08/1k</div>
+            <div class="kpi-label">Pure-Python <code>LexicalGraph + Luna</code></div>
+            <p class="kpi-delta"><span class="accent-text">69.7% 8k / 76.4% 16k</span> (beats CPU ONNX &amp; MLX 16k) · <strong>16ms</strong> S1 / <strong>2.63s</strong> total · <strong>0</strong> GPU/MLX</p>
           </div>
           <div class="card teal-box">
-            <span class="card-kicker">Safe Abstention · Zero FA</span>
-            <div class="kpi-num">1.00 / 1.00</div>
-            <div class="kpi-label">Combo 1 SetR · v2 Abs 0% FA</div>
-            <p class="kpi-delta"><span class="good-text">7/7 traps caught</span> in Combo 1 ($3.51) · v2 lightweight abstention keeps <strong>0.0%</strong> false alarms</p>
+            <span class="card-kicker">Peak Rank-1 &amp; Safe Guard</span>
+            <div class="kpi-num">60.7% Src@1</div>
+            <div class="kpi-label">All-Time Record (<code>MRR 0.707</code>)</div>
+            <p class="kpi-delta"><span class="good-text">+4.5pp vs v2</span> (both Cloud &amp; DO!) · <code>DO GLM</code> catches <strong>71%</strong> traps (<code>0%</code> FA) · Combo 1 <strong>1.00/1.00</strong></p>
           </div>
           <div class="card featured">
-            <span class="card-kicker">Blind 8k Answer Judge (n=37)</span>
-            <div class="kpi-num">89.2%</div>
-            <div class="kpi-label">Pass Rate (<code>Combo 2 EKA+Raw</code>)</div>
-            <p class="kpi-delta"><span class="accent-text">+8.1pp vs baseline</span> (81.1%) · Exp 1a = <strong>86.5%</strong> · v2 8k = <strong>3.5×</strong> minimal stock</p>
+            <span class="card-kicker">$0 API / Edge Server Baseline</span>
+            <div class="kpi-num">55.1% / 61.8%</div>
+            <div class="kpi-label">8k / 16k at <code>$0.00</code> &amp; <code>16ms</code></div>
+            <p class="kpi-delta"><span class="accent-text">LexicalGraph standalone</span> ties $2.24/1k <code>jev</code> at <strong>0.02s</strong> &amp; hits <strong>46.1% Src@1</strong> (vs 27% <code>jev</code>)</p>
           </div>
         </div>
 
         <div class="chip-row">
-          <span class="chip good">Peak: v2-b-clean-abs-glm + V2Pack (74.2% 8k · $3.49)</span>
-          <span class="chip good">Best Value: Jina-MLX + Luna (68.5% 8k · $0.88)</span>
-          <span class="chip accent">Zero-API: Jina-MLX Standalone (59.6% 8k · $0.00)</span>
-          <span class="chip warn">Branch: exp/real96-retrieval-experiments (112 tests ✓)</span>
+          <span class="chip good">Peak: v2 GLM + V3CG Bridges (74.2% 8k / 79.8% 16k · $3.49)</span>
+          <span class="chip good">Cloud Value: v3-cloud-cg-luna (74.2% 8k · $3.09 · no MLX)</span>
+          <span class="chip accent">Durable Obj / CPU Server: LexicalGraph + Luna (69.7%/76.4% · 2.63s · $1.08)</span>
+          <span class="chip warn">Zero-API Edge: LexicalGraph Standalone (55.1%/61.8% · 16ms · $0.00)</span>
         </div>
       </div>
 
       <footer class="s-foot">
-        <span>Models: <code>gpt-6-luna (low)</code> · <code>glm-5.3-flash (low)</code> · <code>deepseek-v4.1-flash (none)</code> · <code>typesafe/jev-1.14</code> · <code>jina-reranker-v3-mlx</code></span>
-        <span>Use ← → keys, swipe, or ▶ Present · 1 / 17</span>
+        <span>Stage-1 tested across: <code>LexicalGraph (DO/CPU)</code> · <code>FlashRank (CPU ONNX)</code> · <code>jev-1.14 (Cloud HTTP)</code> · <code>jina-reranker-v3-mlx</code></span>
+        <span>Use ← → keys, swipe, or ▶ Present · 1 / 20</span>
       </footer>
 
-      <aside class="notes">Our 96-case real-corpus suite now covers both v1 (22 arms) and zero-cost v2 (Phases A-D, 11 arms): V2Pack + Phase B clean abstention reaches 74.2% at 8k and 78.6% at 16k ($3.49/1k), while local Apple Silicon Jina-MLX cuts total cost 3.9x to $0.88/1k at 68.5% 8k.</aside>
+      <aside class="notes">Real96 v3 adds Chunk-Graph retrieval and pure-Python zero-GPU Stage-1 scoring so Durable Objects and CPU servers match paid cloud Stage-1 survival (85.4%) in 16ms and reach 69.7% 8k / 76.4% 16k at $1.08/1k, while Cloud HTTP + V3CG peaks at 74.2% 8k and 79.8% 16k.</aside>
     </section>
 
     <!-- SLIDE 2: WHY UPGRADE DEFAULT HINDSIGHT? -->
@@ -693,15 +693,15 @@
       <header class="s-head">
         <div class="eyebrow">
           <span>01 · Why Change Default Hindsight?</span>
-          <span class="eyebrow-tag">Out-of-the-Box Minimal Setup → Real96 v2 Stack</span>
+          <span class="eyebrow-tag">Minimal Stock Setup → Real96 v3 Chunk-Graph &amp; Durable Object</span>
         </div>
-        <h2>Why make these changes? 3.5× more complete answers &amp; 2× better #1 accuracy (down to 0.09¢/search)</h2>
-        <p class="lede">Out-of-the-box minimal Hindsight returns only 1-line extracted summaries without smart reranking — missing key details on <strong>nearly 4 in 5</strong> hard real questions. Each upgrade layer closes a concrete blind spot.</p>
+        <h2>Why make these changes? 3.5×–3.7× more complete answers &amp; 2.2× better #1 accuracy — even with zero GPU</h2>
+        <p class="lede">Minimal default Hindsight returns only 1-line summaries without smart reranking — missing key facts on <strong>nearly 4 in 5</strong> queries. Every upgrade layer now runs on CPU servers and Durable Objects.</p>
       </header>
 
       <div class="s-body">
         <div class="card">
-          <svg class="diagram-svg" viewBox="0 0 920 202" role="img" aria-label="Six-stage step-up bar chart comparing Minimal Stock Hindsight RRF without chunks at 21.4% complete and 27% rank-1, Minimal plus Source Chunks at 41.6%, Stock jev reranker plus chunks at 55.1%, Prior LLM Reranker at 59.6% and 48.3% rank-1, Exp 1a Raw500 at 66.3% and 56.2% rank-1, and Real96 v2 Stack at 74.2% complete and 56% rank-1.">
+          <svg class="diagram-svg" viewBox="0 0 920 202" role="img" aria-label="Six-stage step-up bar chart comparing Minimal Stock Hindsight at 21.4% 8k and 27% rank-1, Minimal plus Chunks at 41.6%, Stock jev plus Chunks at 55.1%, Prior LLM c300 at 59.6%, Non-MLX Durable Object v3 LexicalGraph at 69.7% 8k and 60.7% rank-1 ($1.08/1k), and Cloud v3 Chunk-Graph at 74.2% 8k (79.8% 16k) and 60.7% rank-1.">
             <text x="14" y="17" fill="#f4f5f8" font-size="11" font-weight="700">How Each Upgrade Layer Stacks Up (96 Real Memory Questions)</text>
             <text x="906" y="17" fill="#8e94a8" font-size="9.3" text-anchor="end">Top bar = Complete Answers (8k) · Thin bar = Right Source #1</text>
 
@@ -748,24 +748,24 @@
             <text x="626" y="109" fill="#7dd3fc" font-size="9.5" font-weight="600">59.6% · #1: 48%</text>
             <text x="738" y="109" fill="#b6bac8" font-size="9.2">$4.67–7.15 · slower</text>
 
-            <!-- Row 5: Exp 1a Raw500 (v1) -->
-            <text x="246" y="133" fill="#7dd3fc" font-size="9.8" font-weight="650" text-anchor="end">5. Exp 1a Raw500 Funnel (v1)</text>
+            <!-- Row 5: v3 Durable Object Non-MLX -->
+            <text x="246" y="133" fill="#7dd3fc" font-size="9.8" font-weight="650" text-anchor="end">5. v3 Durable Obj / CPU ($0 MLX)</text>
             <rect x="256" y="125" width="360" height="7" rx="2" fill="#171a24"/>
-            <rect x="256" y="125" width="239" height="7" rx="2" fill="#38bdf8"/>
+            <rect x="256" y="125" width="251" height="7" rx="2" fill="#38bdf8"/>
             <rect x="256" y="134" width="360" height="4.5" rx="2" fill="#171a24"/>
-            <rect x="256" y="134" width="202" height="4.5" rx="2" fill="#fbbf24"/>
-            <text x="626" y="133" fill="#7dd3fc" font-size="9.5" font-weight="700">66.3% · #1: 56%</text>
-            <text x="738" y="133" fill="#b6bac8" font-size="9.2">$3.44 · +6.7pp vs c300</text>
+            <rect x="256" y="134" width="219" height="4.5" rx="2" fill="#fbbf24"/>
+            <text x="626" y="133" fill="#7dd3fc" font-size="9.5" font-weight="700">69.7% · #1: 61%</text>
+            <text x="738" y="133" fill="#7dd3fc" font-size="9.2">$1.08 · 2.63s · 16k 76.4%</text>
 
-            <!-- Row 6: Highlighted Real96 v2 Stack -->
+            <!-- Row 6: Highlighted Real96 v3 Chunk-Graph -->
             <rect x="8" y="146" width="904" height="27" rx="4" fill="#092220" stroke="#115e59"/>
-            <text x="246" y="160" fill="#5eead4" font-size="10.2" font-weight="750" text-anchor="end">6. Real96 v2 Stack (Latest)</text>
+            <text x="246" y="160" fill="#5eead4" font-size="10.2" font-weight="750" text-anchor="end">6. v3 Chunk-Graph Peak (Cloud)</text>
             <rect x="256" y="151" width="360" height="7.5" rx="2" fill="#171a24"/>
             <rect x="256" y="151" width="267" height="7.5" rx="2" fill="#2dd4bf"/>
             <rect x="256" y="161" width="360" height="4.5" rx="2" fill="#171a24"/>
-            <rect x="256" y="161" width="202" height="4.5" rx="2" fill="#fbbf24"/>
-            <text x="626" y="160" fill="#5eead4" font-size="9.8" font-weight="750">74.2% · #1: 56%</text>
-            <text x="738" y="160" fill="#5eead4" font-size="9.2" font-weight="700">$3.49 (MLX $0.88: 68.5%) · 3.5×</text>
+            <rect x="256" y="161" width="219" height="4.5" rx="2" fill="#fbbf24"/>
+            <text x="626" y="160" fill="#5eead4" font-size="9.8" font-weight="750">74.2% · #1: 61%</text>
+            <text x="738" y="160" fill="#5eead4" font-size="9.2" font-weight="700">$3.09–3.49 · 16k 79.8%</text>
 
             <!-- Axis ticks -->
             <text x="256" y="196" fill="#8e94a8" font-size="9" text-anchor="middle">0%</text>
@@ -778,29 +778,29 @@
 
         <div class="cards-3">
           <div class="card teal-box">
-            <span class="card-kicker">1 · Fixes Extraction Loss</span>
-            <div class="card-title">From 1 in 5 to Nearly 3 in 4</div>
-            <p class="card-text">Minimal default (<code>recall_include_chunks=false</code>) hides raw notes behind 1-line facts (<strong>21.4%</strong> complete). Adding source chunks, v1 raw funnel, and v2 head-window + neighbor stitching hits <strong>74.2%</strong> at 8k and <strong>78.6%</strong> at 16k (<strong>3.5×</strong> stock).</p>
+            <span class="card-kicker">1 · Fixes Extraction Loss + Bridges</span>
+            <div class="card-title">From 1 in 5 to Nearly 4 in 5 (16k)</div>
+            <p class="card-text">Minimal default (<code>21.4%</code>) hides raw text behind 1-line summaries. Adding chunks, raw funnel ranking, neighbor stitching, and v3 <code>explicit_ref</code> Chunk-Graph bridges reaches <strong>74.2% at 8k</strong> and <strong>79.8% at 16k</strong> (<strong>3.5×</strong> stock).</p>
           </div>
           <div class="card featured">
-            <span class="card-kicker">2 · Unlocks Reasoning</span>
-            <div class="card-title">Beats Stock Filters on Hard Logic</div>
-            <p class="card-text">On public tests, minimal RRF passes only <strong>8 / 19</strong> capability checks (<strong>0/4</strong> dates, <strong>0/2</strong> languages) &amp; <strong>34%</strong> BEIR #1; stock Cohere reaches <strong>13 / 19</strong> (<strong>0/3</strong> multi-hop). Our LLM ranking sweeps <strong>19 / 19 (100%)</strong> and hits <strong>90%</strong> BEIR #1.</p>
+            <span class="card-kicker">2 · Runs Anywhere (Zero GPU / MLX)</span>
+            <div class="card-title">Durable Object Matches Paid Stage-1</div>
+            <p class="card-text">Pure-Python <code>LexicalGraphStage1</code> needs <strong>no GPU, no MLX, and no ONNX</strong>, runs in <strong>15.9ms</strong>, keeps <strong>85.4%</strong> gold survival, and pushes Rank-1 precision to <strong>60.7%</strong> (<code>$1.08/1k</code> with Luna, <code>$0.00</code> standalone).</p>
           </div>
           <div class="card warn-box">
-            <span class="card-kicker">3 · Real-World Payoff</span>
-            <div class="card-title">Down to 0.09¢–0.35¢ a Search</div>
-            <p class="card-text">Compared with minimal RRF + chunks on Real96, <strong>"why?"</strong> (causal) jumps <strong>43% → 93%</strong>, <strong>"what's latest?"</strong> (temporal) <strong>57% → 93%</strong>, exact facts <strong>94%</strong>, and status <strong>31% → 50%</strong> — ~<strong>1,136</strong> searches per $1 with local <code>Jina-MLX</code> ($0.88/1k).</p>
+            <span class="card-kicker">3 · Real-World Category Payoff</span>
+            <div class="card-title">Hard Multi-Doc &amp; Status Unlocked</div>
+            <p class="card-text">Chunk-Graph lifts <code>status@16k</code> to <strong>68.8%</strong> (Cloud GLM) and <code>cross_topic@16k</code> to <strong>57.1%</strong> (DO LexicalGraph + Luna), while <code>exact_fact</code> reaches <strong>100%</strong> and <code>causal</code> <strong>93–100%</strong>.</p>
           </div>
         </div>
       </div>
 
       <footer class="s-foot">
-        <span>Minimal stock = RRF (no reranker) + recall_include_chunks=false (Hermes default) · Public = 19 Capabilities + 50 BEIR SciFact</span>
-        <span>2 / 17</span>
+        <span>Minimal stock = RRF (no reranker) + recall_include_chunks=false · Non-MLX tiers run cleanly on Linux CPU / Durable Objects</span>
+        <span>2 / 20</span>
       </footer>
 
-      <aside class="notes">Out-of-the-box minimal Hindsight leaves too much behind: RRF without chunks gets only 21.4% complete answers on real queries. With Real96 v2 packing + diverse head-preserving funnel, 8k completeness climbs to 74.2% (3.5x minimal stock), or 68.5% at $0.88/1k using local Jina-MLX.</aside>
+      <aside class="notes">Real96 v3 extends v2's gains with Chunk-Graph bridges (79.8% at 16k) and adds a pure-Python zero-GPU Durable-Object tier that achieves 60.7% Source@1 and 69.7%/76.4% (8k/16k) for $1.08/1k in 2.63s.</aside>
     </section>
 
     <!-- SLIDE 3: PLAIN-ENGLISH OVERVIEW (PREVIOUS LLM VS NEW) -->
@@ -808,61 +808,60 @@
       <header class="s-head">
         <div class="eyebrow">
           <span>02 · Latest Upgrade in Plain English</span>
-          <span class="eyebrow-tag">Previous LLM Reranker vs. Real96 v2 Stack · Zero Jargon</span>
+          <span class="eyebrow-tag">Previous LLM Reranker vs. Real96 v3 Chunk-Graph · Zero Jargon</span>
         </div>
-        <h2>Now even stronger: 74% complete answers at the same cost — or 69% for 4× less money</h2>
-        <p class="lede"><strong>The simple idea:</strong> Pick one diverse window per note instead of duplicate snippets, keep both the note's top header and the matching answer span, and stitch the adjacent paragraph on top results—for zero extra LLM calls.</p>
+        <h2>Even better without special hardware: 70%–74% complete, 61% #1 match, for $1.08–$3.49/1k</h2>
+        <p class="lede"><strong>The simple idea:</strong> Map how your notes link together ahead of time, score candidates in <strong>16 milliseconds</strong> with plain code on any server (no GPU needed), and pull linked notes when a question spans multiple files.</p>
       </header>
 
       <div class="s-body">
         <div class="card">
-          <svg class="diagram-svg" viewBox="0 0 920 156" role="img" aria-label="Plain-English comparison across 4 panels: Complete 8k answers rise from 60% old v1 to 66% v1 Raw500 to 74% v2 Latest; Right Note Ranked #1 rises from 46-48% to 56%; Cost drops from $7.15/1k old GLM to $3.49/1k v2 Peak or $0.88/1k with local Jina-MLX; Missing-Info traps stay at 7/7 in Safe Mode.">
-            <text x="14" y="19" fill="#f4f5f8" font-size="11.2" font-weight="700">At a Glance: Old Version vs. Real96 v2 Latest (96 Real Memory Questions)</text>
-            <text x="906" y="19" fill="#8e94a8" font-size="9.5" text-anchor="end">Slate = Old Version · Blue = v1 Raw500 · Teal = v2 Latest</text>
+          <svg class="diagram-svg" viewBox="0 0 920 156" role="img" aria-label="Plain-English v3 comparison across 4 panels: Complete answers reach 74% at 8k and 80% at 16k (Cloud) or 70%/76% on Durable Objects; Right Note Ranked #1 hits 61% (up from 46-48%); Server / Durable Object cost drops to $1.08/1k in 2.6s (or $0 offline); Trap catching hits 71% with zero false alarms.">
+            <text x="14" y="19" fill="#f4f5f8" font-size="11.2" font-weight="700">At a Glance: Old Version vs. Real96 v3 Latest (96 Real Memory Questions)</text>
+            <text x="906" y="19" fill="#8e94a8" font-size="9.5" text-anchor="end">Slate = Old Version · Blue = No-GPU Server/DO · Teal = v3 Peak</text>
 
             <!-- Panel 1 -->
             <rect x="14" y="30" width="220" height="116" rx="5" fill="#092220" stroke="#115e59"/>
-            <text x="26" y="48" fill="#5eead4" font-size="10.8" font-weight="700">1. Complete Answers (8k)</text>
-            <text x="26" y="62" fill="#b6bac8" font-size="9.2">v1 Raw500 (66%) → v2 Stack</text>
-            <text x="26" y="78" fill="#b6bac8" font-size="9.3">Old c300 / v1 Raw500</text>
-            <text x="222" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">60% / 66%</text>
+            <text x="26" y="48" fill="#5eead4" font-size="10.8" font-weight="700">1. Complete Answers</text>
+            <text x="26" y="62" fill="#b6bac8" font-size="9.2">8k &amp; 16k context pass rate</text>
+            <text x="26" y="78" fill="#b6bac8" font-size="9.3">Old c300 (8k / 16k)</text>
+            <text x="222" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">60% / 64%</text>
             <rect x="26" y="83" width="196" height="7" rx="2" fill="#171a24"/>
-            <rect x="26" y="83" width="129" height="7" rx="2" fill="#0284c7"/>
-            <rect x="26" y="83" width="117" height="7" rx="2" fill="#475569"/>
-            <text x="26" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">Latest v2 Stack</text>
-            <text x="222" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">74% (16k: 79%)</text>
+            <rect x="26" y="83" width="118" height="7" rx="2" fill="#475569"/>
+            <text x="26" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">v3 Graph (DO / Cloud)</text>
+            <text x="222" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">70% / 74% (80% 16k)</text>
             <rect x="26" y="108" width="196" height="7" rx="2" fill="#171a24"/>
             <rect x="26" y="108" width="145" height="7" rx="2" fill="#2dd4bf"/>
-            <text x="26" y="135" fill="#b6bac8" font-size="8.7">+7 fixed / 0 broken vs v1 Exp 1a</text>
+            <rect x="26" y="108" width="137" height="7" rx="2" fill="#38bdf8"/>
+            <text x="26" y="135" fill="#b6bac8" font-size="8.7">71/89 at 16k · 3.5× minimal stock</text>
 
             <!-- Panel 2 -->
             <rect x="238" y="30" width="220" height="116" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
             <text x="250" y="48" fill="#7dd3fc" font-size="10.8" font-weight="700">2. Right Note Ranked #1</text>
-            <text x="250" y="62" fill="#b6bac8" font-size="9.2">Best source put in the #1 spot</text>
+            <text x="250" y="62" fill="#b6bac8" font-size="9.2">Best source in slot #1 (Cloud or DO)</text>
             <text x="250" y="78" fill="#b6bac8" font-size="9.3">Old version</text>
             <text x="446" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">46–48%</text>
             <rect x="250" y="83" width="196" height="7" rx="2" fill="#171a24"/>
             <rect x="250" y="83" width="94" height="7" rx="2" fill="#475569"/>
-            <text x="250" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">Latest v2 (MRR 0.664)</text>
-            <text x="446" y="103" fill="#7dd3fc" font-size="9.3" font-weight="700" text-anchor="end">56%</text>
+            <text x="250" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">v3 Graph (MRR 0.707)</text>
+            <text x="446" y="103" fill="#7dd3fc" font-size="9.3" font-weight="700" text-anchor="end">60.7%</text>
             <rect x="250" y="108" width="196" height="7" rx="2" fill="#171a24"/>
-            <rect x="250" y="108" width="110" height="7" rx="2" fill="#38bdf8"/>
-            <text x="250" y="135" fill="#b6bac8" font-size="8.7">Top-3 hit rate: 64–67% → 75% (3 in 4)</text>
+            <rect x="250" y="108" width="119" height="7" rx="2" fill="#38bdf8"/>
+            <text x="250" y="135" fill="#b6bac8" font-size="8.7">Top-3 hit rate climbs 64% → 79.8%</text>
 
             <!-- Panel 3 -->
             <rect x="462" y="30" width="220" height="116" rx="5" fill="#092220" stroke="#115e59"/>
-            <text x="474" y="48" fill="#5eead4" font-size="10.8" font-weight="700">3. 4×–8× Lower Cost</text>
-            <text x="474" y="62" fill="#b6bac8" font-size="9.2">API cost per 1k searches</text>
-            <text x="474" y="78" fill="#b6bac8" font-size="9.3">Old GLM / v2 Fast</text>
-            <text x="670" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">$7.15 / $3.49</text>
+            <text x="474" y="48" fill="#5eead4" font-size="10.8" font-weight="700">3. Works on Any Server</text>
+            <text x="474" y="62" fill="#b6bac8" font-size="9.2">Zero GPU / Zero MLX options</text>
+            <text x="474" y="78" fill="#b6bac8" font-size="9.3">Old GLM / CPU ONNX</text>
+            <text x="670" y="78" fill="#b6bac8" font-size="9.3" text-anchor="end">$7.15 / 5.5s</text>
             <rect x="474" y="83" width="196" height="7" rx="2" fill="#171a24"/>
             <rect x="474" y="83" width="196" height="7" rx="2" fill="#475569"/>
-            <rect x="474" y="83" width="96" height="7" rx="2" fill="#0284c7"/>
-            <text x="474" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">v2 Local Jina-MLX + Luna</text>
-            <text x="670" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">$0.88 / 1k</text>
+            <text x="474" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">DO Pure Python (2.6s)</text>
+            <text x="670" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">$1.08 / 1k</text>
             <rect x="474" y="108" width="196" height="7" rx="2" fill="#171a24"/>
-            <rect x="474" y="108" width="24" height="7" rx="2" fill="#2dd4bf"/>
-            <text x="474" y="135" fill="#b6bac8" font-size="8.7">Beats old GLM at 8× less ($0 MLX = 60%)</text>
+            <rect x="474" y="108" width="30" height="7" rx="2" fill="#2dd4bf"/>
+            <text x="474" y="135" fill="#b6bac8" font-size="8.7">$0/1k standalone hits 55% in 16ms</text>
 
             <!-- Panel 4 -->
             <rect x="686" y="30" width="220" height="116" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
@@ -872,39 +871,39 @@
             <text x="894" y="78" fill="#fb7185" font-size="9.3" font-weight="700" text-anchor="end">0 / 7 (0%)</text>
             <rect x="698" y="83" width="196" height="7" rx="2" fill="#171a24"/>
             <rect x="698" y="83" width="6" height="7" rx="2" fill="#fb7185"/>
-            <text x="698" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">Combo 1 SetR / v2 Abs</text>
-            <text x="894" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">7/7 &amp; 0% FA</text>
+            <text x="698" y="103" fill="#f4f5f8" font-size="9.3" font-weight="600">DO Abs / Combo 1 SetR</text>
+            <text x="894" y="103" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="end">71% / 100%</text>
             <rect x="698" y="108" width="196" height="7" rx="2" fill="#171a24"/>
             <rect x="698" y="108" width="196" height="7" rx="2" fill="#2dd4bf"/>
-            <text x="698" y="135" fill="#b6bac8" font-size="8.7">0 false refusals across 89 real queries</text>
+            <text x="698" y="135" fill="#b6bac8" font-size="8.7">0% false refusals on real queries</text>
           </svg>
         </div>
 
         <div class="cards-3">
           <div class="card teal-box">
-            <span class="card-kicker">Tier 1 · Peak Accuracy</span>
-            <div class="card-title">74% Complete at $3.49 / 1k (2.5s)</div>
-            <p class="card-text">Our new v2 stack (diverse funnel + head-preserving excerpt + neighbor stitch) jumps 8k recall from <strong>66% → 74.2%</strong> and 16k to <strong>78.6%</strong> at essentially the exact same cost as v1, with <strong>zero regressions</strong> and <strong>0% false refusals</strong>.</p>
+            <span class="card-kicker">Any Cloud / Server · Zero GPU</span>
+            <div class="card-title">74% 8k / 80% 16k ($3.09–$3.49/1k)</div>
+            <p class="card-text">Plain HTTP calls (<code>jev-1.14</code> + LLM + Chunk-Graph bridges) need <strong>zero local GPU/MLX</strong>, tie the <strong>74.2%</strong> 8k peak even on Luna (<strong>$3.09/1k</strong>), hit <strong>79.8%</strong> at 16k on GLM, and lift #1 accuracy to <strong>60.7%</strong>.</p>
           </div>
           <div class="card featured">
-            <span class="card-kicker">Tier 2 · 4× Lower API Cost</span>
-            <div class="card-title">68.5% Complete at $0.88 / 1k</div>
-            <p class="card-text">Running Stage-1 locally on Apple Silicon (<code>Jina-MLX</code>) removes the Stage-1 API fee while keeping <strong>84.3%</strong> gold survival — beating our prior paid v1 champion (<strong>66.3%</strong>) for <strong>3.9× less money</strong> (~1,136 searches per $1).</p>
+            <span class="card-kicker">Durable Objects &amp; Edge Workers</span>
+            <div class="card-title">69.7% 8k / 76.4% 16k at $1.08 / 1k</div>
+            <p class="card-text">Pure-Python <code>LexicalGraphStage1</code> skips local ONNX/MLX completely, finishes Stage-1 in <strong>16ms</strong> (2.63s total), sets a record <strong>0.707 MRR</strong> &amp; <strong>60.7%</strong> Rank-1, and hits <strong>57.1%</strong> on hard cross-topic 16k synthesis.</p>
           </div>
           <div class="card warn-box">
-            <span class="card-kicker">Tier 3 · $0 Offline or Safe Mode</span>
-            <div class="card-title">Free 60% or Strict 7/7 Trap Guard</div>
-            <p class="card-text">Local <code>Jina-MLX</code> standalone hits <strong>59.6%</strong> at 8k for <strong>$0.00</strong> API cost — matching the $4.67/1k v1 LLM reranker. Or turn on <strong>Combo 1 SetR</strong> ($3.51) when catching 7/7 missing-info traps is top priority.</p>
+            <span class="card-kicker">$0 API / Airgapped Tier</span>
+            <div class="card-title">Free 55.1% (8k) / 61.8% (16k) in 16ms</div>
+            <p class="card-text">Even with <strong>zero LLM reranking</strong> and <strong>zero GPU</strong>, <code>LexicalGraphStage1 + V3CG</code> matches paid <code>jev-standalone</code> ($2.24/1k) while putting the right note #1 <strong>46%</strong> of the time vs jev's <strong>27%</strong>.</p>
           </div>
         </div>
       </div>
 
       <footer class="s-foot">
-        <span>Plain-English summary of Real96 v1 + v2 benchmarks (96 real memory queries, 33 configs, blind 8k grading)</span>
-        <span>3 / 17</span>
+        <span>Plain-English summary across Real96 v1–v3 (96 real memory queries, 42 configs, blind 8k grading)</span>
+        <span>3 / 20</span>
       </footer>
 
-      <aside class="notes">In plain English, v2 adds smarter excerpt selection and neighbor stitching for zero extra API calls, lifting 8k completeness from 66% to 74% at $3.49/1k — or cutting total cost 3.9x to $0.88/1k with local Apple Silicon Stage-1.</aside>
+      <aside class="notes">In plain words, v3 adds a Chunk-Graph so linked notes reinforce each other cleanly, and introduces a pure-Python 16ms Stage-1 scorer so Durable Objects and CPU servers match paid reranking for $1.08/1k or run completely free in 16ms.</aside>
     </section>
 
     <!-- SLIDE 4: BREAKING THE 29/32 CEILING -->
@@ -999,7 +998,7 @@
 
       <footer class="s-foot">
         <span>32 unchanged v0 cases + 64 newly authored &amp; anchor-validated cases from the same 986-file snapshot</span>
-        <span>4 / 17</span>
+        <span>4 / 20</span>
       </footer>
 
       <aside class="notes">Prior v0 topped out at 29/32 across three very different rankers. Expanding to 96 cases with multi-doc synthesis, absent-evidence traps, and 4k/8k budget sweeps immediately exposes real separation.</aside>
@@ -1103,7 +1102,7 @@
 
       <footer class="s-foot">
         <span>Opt-in modules: <code>rerank_strategies.py</code> · <code>cross_encoder.py</code> · <code>eka_hop2.py</code></span>
-        <span>5 / 17</span>
+        <span>5 / 20</span>
       </footer>
 
       <aside class="notes">Each experiment targets one distinct bottleneck: pool coverage (EKA Hop-2), lossy 1-line derived facts + Stage-1 tie drops (Exp 1a/1b), and redundant top-k / forced noise on unanswerable queries (SetR).</aside>
@@ -1195,7 +1194,7 @@
 
       <footer class="s-foot">
         <span><code>exp1a</code> parameters: <code>funnel_top_k=36</code> · <code>adaptive_tie_cap=48</code> · <code>tie_break=0.20 RRF + 0.10 Recency</code> · 500c excerpt</span>
-        <span>6 / 17</span>
+        <span>6 / 20</span>
       </footer>
 
       <aside class="notes">Comparing tieonly vs raw500 on Luna cleanly isolates the variable: using identical surviving candidates, 500-char raw excerpts lift 16k +5.6pp, Source@1 +10.1pp, and MRR +0.099.</aside>
@@ -1328,7 +1327,7 @@
 
       <footer class="s-foot">
         <span>All 6 Exp 1a/1b arms had 0 fallbacks; Stage-1 jev-1.14 cost ($2.24/1k at 96 cases) is included in all $/1k totals</span>
-        <span>7 / 17</span>
+        <span>7 / 20</span>
       </footer>
 
       <aside class="notes">Exp 1a wins across all three model families. Adaptive 250/500/900 helps Luna and peaks GLM 4k at 58.4%, but shrinking lower-confidence Stage-1 hits to 250c clips isolated 2nd-hop docs on GLM.</aside>
@@ -1416,7 +1415,7 @@
 
       <footer class="s-foot">
         <span><code>absR</code> = recall over 7 absent traps · <code>FA Rate</code> = false abstentions across 89 answerable cases · <code>fb=0</code> on all SetR arms</span>
-        <span>8 / 17</span>
+        <span>8 / 20</span>
       </footer>
 
       <aside class="notes">Standalone SetR gave us abstention recall for the first time, but thin 1-line derived facts tricked it into 1-2% false abstentions. Combining SetR with Raw500 fixed false abstentions to 0.0% and hit 1.00/1.00 on GLM at $3.51/1k.</aside>
@@ -1502,7 +1501,7 @@
 
       <footer class="s-foot">
         <span><code>combo2-luna</code> had 0 fallbacks; <code>combo2-glm</code> had 5 JSON/upstream retries across ~122 calls (~4%)</span>
-        <span>9 / 17</span>
+        <span>9 / 20</span>
       </footer>
 
       <aside class="notes">EKA Hop-2 and Raw500 stack additively because newly discovered Hop-2 facts are hydrated to 500 chars before Stage-2 sees them, launching Luna 4k recall from 47.2% to 60.7%.</aside>
@@ -1605,7 +1604,7 @@
 
       <footer class="s-foot">
         <span>Pareto-dominated arms include all c300 single-call LLM baselines ($4.67–$7.15) and standalone EKA/SetR ($7.06–$9.55)</span>
-        <span>10 / 17</span>
+        <span>10 / 20</span>
       </footer>
 
       <aside class="notes">Plotting cost vs 8k completeness proves Exp 1a shifts both axes simultaneously: higher accuracy at roughly half the dollar cost of running c300 single-call reranking.</aside>
@@ -1707,7 +1706,7 @@
 
       <footer class="s-foot">
         <span><code>cross_topic</code> remains hardest (29% max at 8k), pointing directly to next-step Chunk-Graph Selective Expansion</span>
-        <span>11 / 17</span>
+        <span>11 / 20</span>
       </footer>
 
       <aside class="notes">Only exp1a-raw500-glm-low clears 0 with its full 95% confidence interval (+2.25pp to +11.24pp), driven by major temporal (+15pp) and causal (+15pp) uplifts.</aside>
@@ -1791,7 +1790,7 @@
 
       <footer class="s-foot">
         <span>Answerer: <code>openai/gpt-6-luna (low)</code> with &le;8k hydrated context · Blind Judge: <code>deepseek-v4.1-flash (none)</code></span>
-        <span>12 / 17</span>
+        <span>12 / 20</span>
       </footer>
 
       <aside class="notes">End-to-end judging confirms that higher retrieval rank precision under 8k context actually translates into better downstream answers: 89.2% pass rate for Combo 2 and 86.5% for Exp 1a vs 81.1% baseline.</aside>
@@ -1848,7 +1847,7 @@
 
       <footer class="s-foot">
         <span>Full 22-arm data (including DeepSeek Exp 1b/2/3 &amp; GLM Exp 2/3) persisted in scratch JSON &amp; report artifact</span>
-        <span>13 / 17</span>
+        <span>13 / 20</span>
       </footer>
 
       <aside class="notes">Representative table of all 14 key configurations across baselines, ablations, single experiments, and stacked combos.</aside>
@@ -1968,7 +1967,7 @@
 
       <footer class="s-foot">
         <span>Phase A (<code>chunk_window.py</code>) + Phase B (<code>rerank_strategies.py</code>, <code>cross_encoder.py</code>) · <code>v2-b-clean-abs-glm-low</code>: p50=2.48s · 0 fallbacks · 0% FA</span>
-        <span>14 / 17</span>
+        <span>14 / 20</span>
       </footer>
 
       <aside class="notes">Auditing all 30 missed cases revealed Phase A chunk packing and Phase B diverse edge-placed funnel + head-preserving windows could lift 8k completeness to 74.2% (+7/-0) and 16k to 78.6% (+9/-0) at iso-budget ($3.49/1k vs $3.44/1k).</aside>
@@ -2080,7 +2079,7 @@
 
       <footer class="s-foot">
         <span>Stage-1 local providers wired via <code>llm_multicriteria_funnel_provider="jina-mlx"</code> (also supports <code>onnx</code> / <code>flashrank</code>)</span>
-        <span>15 / 17</span>
+        <span>15 / 20</span>
       </footer>
 
       <aside class="notes">Phase D replaces the $2.24/1k Stage-1 API call with local Apple Silicon jina-reranker-v3-mlx, raising @36 gold survival to 84.3% while dropping total search cost 3.9x to $0.88/1k (68.5% 8k) or $0.00/1k standalone (59.6% 8k).</aside>
@@ -2146,87 +2145,342 @@
 
       <footer class="s-foot">
         <span>Data source: <code>benchmarks/real96-retrieval-experiments/v2_summary_sanitized.json</code> · 0 private records exposed</span>
-        <span>16 / 17</span>
+        <span>16 / 20</span>
       </footer>
 
       <aside class="notes">This full 11-arm table compares original hydration vs Phase A V2PACK side by side, showing how head-preserving windows, full per-hit excerpts, and conservative default-full intent unlocked 74.2% at 8k and 78.6% at 16k without fallbacks.</aside>
     </section>
 
-    <!-- SLIDE 17: PRODUCTION TIERS & CHUNK-GRAPH ROADMAP -->
-    <section class="slide" data-ss-id="s-14">
+    <!-- SLIDE 17: REAL96 V3 CHUNK-GRAPH ARCHITECTURE & STAGE-1 SURVIVAL -->
+    <section class="slide" data-ss-id="s-18">
       <header class="s-head">
         <div class="eyebrow">
-          <span>16 · Production Deployment Tiers &amp; Next Research Direction</span>
-          <span class="eyebrow-tag">Branch exp/real96-retrieval-experiments (2464cc2dd) · 112 Tests Green</span>
+          <span>16 · Real96 v3 · Chunk-Graph Architecture &amp; Zero-GPU Stage-1</span>
+          <span class="eyebrow-tag">Pure Python · 2.22s Index · 0 GPU / MLX Dependencies</span>
         </div>
-        <h2>Four clear deployment tiers from $0.00 to $3.49/1k — next: Phase C live re-pool &amp; Chunk-Graph</h2>
-        <p class="lede">Users now choose between peak cloud accuracy (<code>74.2%</code> at <code>$3.49/1k</code>), <code>3.9×</code> cheaper local-hybrid (<code>68.5%</code> at <code>$0.88/1k</code>), or <code>$0.00</code> offline—while Phase C + Chunk-Graph target remaining Stage-0 and <code>cross_topic</code> misses.</p>
+        <h2>Chunk-Graph links 23,579 chunks in 2.22s — lexical-raw DO ties paid jev at 85.4% in 16ms</h2>
+        <p class="lede">Building typed chunk edges (<code>adjacent</code>, <code>explicit_ref</code>, <code>shared_entity</code>) in pure Python unlocks zero-GPU Durable-Object Stage-1 scoring at <strong>0.016s / $0.00</strong> plus trailing <code>explicit_ref</code> Stage-3 bridges that lift 16k peak to <strong>79.8%</strong>.</p>
       </header>
 
       <div class="s-body">
-        <div class="cards-3">
-          <div class="card teal-box">
-            <span class="card-kicker">Tier 1 · Peak Interactive ($3.49 / 1k · 2.48s)</span>
-            <div class="card-title">v2-b-clean-abs-glm + Phase A V2PACK</div>
-            <p class="card-text"><strong>74.2%</strong> 8k / <strong>78.6%</strong> 16k / <strong>61.8%</strong> 4k (<strong>+7/-0</strong> vs v1), <code>0%</code> FA, <code>0</code> fallbacks. Or enable <code>Combo 1 SetR</code> (<code>$3.51</code>) for strict <code>1.00 / 1.00</code> trap recall.</p>
+        <div class="split-56-44">
+          <div class="card">
+            <span class="card-kicker">Pure-Python Chunk-Graph &amp; Controlled Rescue Pipeline</span>
+            <svg class="diagram-svg" viewBox="0 0 540 166" role="img" aria-label="Chunk-Graph pipeline: 2.22s pure-Python build across 985 docs and 23,579 chunks creates 22,594 adjacent, 2,996 explicit_ref, and 5,092 shared_entity doc edges, powering 16ms LexicalGraphStage1 (85.4% CG survival) and +1.13pp trailing explicit_ref Stage-3 bridge at 16k.">
+              <rect x="10" y="14" width="156" height="92" rx="5" fill="#10121a" stroke="#2e3446"/>
+              <text x="88" y="34" fill="#7dd3fc" font-size="10.5" font-weight="700" text-anchor="middle">1. ChunkGraph (2.22s)</text>
+              <text x="88" y="51" fill="#f4f5f8" font-size="9.5" text-anchor="middle">985 docs · 23,579 chunks</text>
+              <text x="88" y="67" fill="#b6bac8" font-size="9.2" text-anchor="middle">adjacent: 22,594 edges</text>
+              <text x="88" y="82" fill="#5eead4" font-size="9.2" text-anchor="middle">explicit_ref: 2,996 doc links</text>
+              <text x="88" y="97" fill="#b6bac8" font-size="9.2" text-anchor="middle">shared_entity: 5,092 links</text>
+
+              <line x1="166" y1="60" x2="188" y2="60" stroke="#38bdf8" stroke-width="2"/>
+              <polygon points="188,55 196,60 188,65" fill="#38bdf8"/>
+
+              <rect x="196" y="14" width="166" height="92" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
+              <text x="279" y="34" fill="#7dd3fc" font-size="10.5" font-weight="700" text-anchor="middle">2. LexicalGraph S1 (16ms)</text>
+              <text x="279" y="51" fill="#f4f5f8" font-size="9.5" text-anchor="middle">0 GPU · 0 MLX · 0 ONNX</text>
+              <text x="279" y="67" fill="#b6bac8" font-size="9.2" text-anchor="middle">Fact + best raw chunk span</text>
+              <text x="279" y="82" fill="#5eead4" font-size="9.2" text-anchor="middle">31 + 3 + 2 &lt;= 36 rescue</text>
+              <text x="279" y="97" fill="#7dd3fc" font-size="9.2" text-anchor="middle">500c uniform head+qwin</text>
+
+              <line x1="362" y1="60" x2="384" y2="60" stroke="#2dd4bf" stroke-width="2"/>
+              <polygon points="384,55 392,60 384,65" fill="#2dd4bf"/>
+
+              <rect x="392" y="14" width="138" height="92" rx="5" fill="#092220" stroke="#2dd4bf"/>
+              <text x="461" y="34" fill="#5eead4" font-size="10.5" font-weight="700" text-anchor="middle">3. Trailing V3CG</text>
+              <text x="461" y="51" fill="#f4f5f8" font-size="9.5" text-anchor="middle">adjacent-first Stage-3</text>
+              <text x="461" y="67" fill="#b6bac8" font-size="9.2" text-anchor="middle">&lt;=2 explicit_ref 1-hop</text>
+              <text x="461" y="82" fill="#5eead4" font-size="9.2" text-anchor="middle">16k: 78.6% -&gt; 79.8%</text>
+              <text x="461" y="97" fill="#b6bac8" font-size="9.2" text-anchor="middle">0 regressions · 0 FB</text>
+
+              <rect x="10" y="118" width="520" height="38" rx="4" fill="#10121a" stroke="#262b3a"/>
+              <text x="20" y="133" fill="#5eead4" font-size="9.4" font-weight="700">Why ablations kept adjacent-first + uniform 500c Stage-2:</text>
+              <text x="20" y="148" fill="#b6bac8" font-size="8.9">Non-adjacent jumps &amp; tight 8k caps lost -2.2..-3.4pp; external injection hit 7/7 neg traps &amp; hurt Src@1.</text>
+            </svg>
+            <p class="card-text"><strong>Phase 3A Stage-3 Lift (+1.13pp @ 16k):</strong> Keeping contiguous <code>adjacent-first</code> sections for primary hits and spending only unused trailing budget on up to 2 <code>explicit_ref</code> 1-hop bridges lifted both GLM (<code>78.6%→79.8%</code>, <code>71/89</code>) and Luna (<code>76.4%→77.5%</code>) with zero regressions.</p>
           </div>
-          <div class="card featured">
-            <span class="card-kicker">Tier 2 · Best Value ($0.88 / 1k · 8.09s)</span>
-            <div class="card-title">Local Jina-MLX + v2-clean-luna + Phase A</div>
-            <p class="card-text"><strong>68.5%</strong> 8k / <strong>73.0%</strong> 16k — <strong>3.9× cheaper</strong> than v1 <code>exp1a</code> (<code>$3.44</code>) AND <strong>+2.2pp higher</strong>, powered by <code>$0.00</code> Stage-1 on Apple Silicon.</p>
+
+          <div class="card">
+            <span class="card-kicker">Phase 3B · Stage-1 All-Gold Survival (n=89 Positive)</span>
+            <svg class="diagram-svg" viewBox="0 0 460 272" role="img" aria-label="Horizontal bar chart of Stage-1 Gold Survival across 6 providers: rrf 73.0%/74.2%, flashrank CPU ONNX 74.2%/74.2% at 2.59s, lexical-fact 76.4%/80.9% at 12ms, jina-mlx 82.0%/83.1% at 5.10s, jev-1.14 82.0%/85.4% at 490ms and $2.24/1k, lexical-raw DO 84.3%/85.4% at 16ms and $0.00/1k.">
+              <text x="8" y="20" fill="#8e94a8" font-size="9" font-weight="700">STAGE-1 PROVIDER</text>
+              <text x="122" y="20" fill="#8e94a8" font-size="9" font-weight="700">CG&lt;=36 SURVIVAL</text>
+              <text x="310" y="20" fill="#8e94a8" font-size="9" font-weight="700">@36 / CG</text>
+              <text x="452" y="20" fill="#8e94a8" font-size="9" font-weight="700" text-anchor="end">p50 · $/1k</text>
+              <line x1="8" y1="26" x2="452" y2="26" stroke="#262b3a"/>
+
+              <text x="8" y="48" fill="#e2e8f0" font-size="10" font-weight="700">rrf (Hybrid)</text>
+              <text x="8" y="60" fill="#8e94a8" font-size="8.6">No reranker</text>
+              <rect x="122" y="40" width="180" height="14" rx="3" fill="#161925"/>
+              <rect x="122" y="40" width="133.6" height="14" rx="3" fill="#475569"/>
+              <text x="310" y="51" fill="#b6bac8" font-size="9.5">73.0 / 74.2%</text>
+              <text x="452" y="51" fill="#b6bac8" font-size="9.2" text-anchor="end">0ms · $0.00</text>
+
+              <text x="8" y="88" fill="#e2e8f0" font-size="10" font-weight="700">flashrank</text>
+              <text x="8" y="100" fill="#8e94a8" font-size="8.6">CPU ONNX 21.6MB</text>
+              <rect x="122" y="80" width="180" height="14" rx="3" fill="#161925"/>
+              <rect x="122" y="80" width="133.6" height="14" rx="3" fill="#64748b"/>
+              <text x="310" y="91" fill="#b6bac8" font-size="9.5">74.2 / 74.2%</text>
+              <text x="452" y="91" fill="#b6bac8" font-size="9.2" text-anchor="end">2.59s · $0.00</text>
+
+              <text x="8" y="128" fill="#e2e8f0" font-size="10" font-weight="700">lexical-fact</text>
+              <text x="8" y="140" fill="#8e94a8" font-size="8.6">DO pure Python</text>
+              <rect x="122" y="120" width="180" height="14" rx="3" fill="#161925"/>
+              <rect x="122" y="120" width="145.6" height="14" rx="3" fill="#0284c7"/>
+              <text x="310" y="131" fill="#7dd3fc" font-size="9.5">76.4 / 80.9%</text>
+              <text x="452" y="131" fill="#b6bac8" font-size="9.2" text-anchor="end">12ms · $0.00</text>
+
+              <text x="8" y="168" fill="#e2e8f0" font-size="10" font-weight="700">jina-mlx</text>
+              <text x="8" y="180" fill="#8e94a8" font-size="8.6">Apple Silicon MLX</text>
+              <rect x="122" y="160" width="180" height="14" rx="3" fill="#161925"/>
+              <rect x="122" y="160" width="149.6" height="14" rx="3" fill="#38bdf8"/>
+              <text x="310" y="171" fill="#7dd3fc" font-size="9.5">82.0 / 83.1%</text>
+              <text x="452" y="171" fill="#b6bac8" font-size="9.2" text-anchor="end">5.10s · $0.00</text>
+
+              <text x="8" y="208" fill="#fbbf24" font-size="10" font-weight="700">jev-1.14</text>
+              <text x="8" y="220" fill="#8e94a8" font-size="8.6">Cloud HTTP API</text>
+              <rect x="122" y="200" width="180" height="14" rx="3" fill="#161925"/>
+              <rect x="122" y="200" width="153.7" height="14" rx="3" fill="#d97706"/>
+              <text x="310" y="211" fill="#fbbf24" font-size="9.5">82.0 / 85.4%</text>
+              <text x="452" y="211" fill="#fbbf24" font-size="9.2" text-anchor="end">490ms · $2.24</text>
+
+              <text x="8" y="246" fill="#5eead4" font-size="10" font-weight="700">lexical-raw DO</text>
+              <text x="8" y="258" fill="#5eead4" font-size="8.6">0 GPU · 0 MLX · 0 ONNX</text>
+              <rect x="122" y="238" width="180" height="15" rx="3" fill="#161925"/>
+              <rect x="122" y="238" width="153.7" height="15" rx="3" fill="#2dd4bf"/>
+              <text x="310" y="250" fill="#5eead4" font-size="9.5" font-weight="700">84.3 / 85.4%</text>
+              <text x="452" y="250" fill="#5eead4" font-size="9.2" font-weight="700" text-anchor="end">16ms · $0.00</text>
+            </svg>
           </div>
-          <div class="card warn-box">
-            <span class="card-kicker">Tier 3 · Zero-API Offline ($0.00 / 1k · 5.10s)</span>
-            <div class="card-title">Local Jina-MLX Standalone + Phase A</div>
-            <p class="card-text"><strong>59.6%</strong> 8k / <strong>61.8%</strong> 16k with zero API spend (ties <code>$4.67/1k</code> <code>base-luna</code>). Reserve <code>Combo 2 EKA</code> (<code>89.2%</code> judge) for async deep research.</p>
-          </div>
-        </div>
-
-        <div class="card">
-          <span class="card-kicker">Next Measurable Milestone: Live Phase C Stage-0 Re-Pool + Chunk-Graph Selective Window Expansion</span>
-          <svg class="diagram-svg" viewBox="0 0 920 120" role="img" aria-label="Next milestone diagram: Precomputed Chunk-Graph plus Phase C live re-pool targets the remaining 5/30 Stage-0 pool misses (status 0.50 to 0.65+) and multi-doc cross_topic synthesis (0.36 to 0.50+) while preserving a 500-char seed floor.">
-            <rect x="14" y="18" width="210" height="84" rx="5" fill="#10121a" stroke="#2e3446"/>
-            <text x="119" y="38" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">1. Phase C Live Re-Pool</text>
-            <text x="119" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">IDF chunk-FTS SQL filter</text>
-            <text x="119" y="72" fill="#b6bac8" font-size="9.8" text-anchor="middle">Hybrid lexical+semantic seeds</text>
-            <text x="119" y="88" fill="#5eead4" font-size="9.8" text-anchor="middle">Per-arm floor (0 extra SQL)</text>
-
-            <line x1="224" y1="60" x2="256" y2="60" stroke="#38bdf8" stroke-width="2"/>
-            <polygon points="256,55 264,60 256,65" fill="#38bdf8"/>
-
-            <rect x="264" y="18" width="206" height="84" rx="5" fill="#0c192c" stroke="#1d4ed8"/>
-            <text x="367" y="38" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">2. Chunk-Graph Index</text>
-            <text x="367" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">chunk[i] ↔ chunk[i±1] + heading</text>
-            <text x="367" y="72" fill="#b6bac8" font-size="9.8" text-anchor="middle">caused_by · entity · cross-doc ref</text>
-            <text x="367" y="88" fill="#7dd3fc" font-size="9.8" text-anchor="middle">supersedes / revision edges</text>
-
-            <line x1="470" y1="60" x2="502" y2="60" stroke="#2dd4bf" stroke-width="2"/>
-            <polygon points="502,55 510,60 502,65" fill="#2dd4bf"/>
-
-            <rect x="510" y="18" width="225" height="84" rx="5" fill="#092220" stroke="#2dd4bf"/>
-            <text x="622" y="38" fill="#5eead4" font-size="11" font-weight="700" text-anchor="middle">3. Edge-Triggered Expand</text>
-            <text x="622" y="56" fill="#f4f5f8" font-size="9.8" text-anchor="middle">Keep head+query 500c floor</text>
-            <text x="622" y="72" fill="#b6bac8" font-size="9.8" text-anchor="middle">Expand along unresolved graph</text>
-            <text x="622" y="88" fill="#5eead4" font-size="9.8" text-anchor="middle">edges not yet in top-36 funnel</text>
-
-            <line x1="735" y1="60" x2="767" y2="60" stroke="#2dd4bf" stroke-width="2"/>
-            <polygon points="767,55 775,60 767,65" fill="#2dd4bf"/>
-
-            <rect x="775" y="18" width="131" height="84" rx="5" fill="#10121a" stroke="#2dd4bf"/>
-            <text x="840" y="42" fill="#5eead4" font-size="11" font-weight="700" text-anchor="middle">Target Lift</text>
-            <text x="840" y="61" fill="#f4f5f8" font-size="9.8" text-anchor="middle">cross_topic 36→50%+</text>
-            <text x="840" y="77" fill="#f4f5f8" font-size="9.8" text-anchor="middle">status 50→65%+</text>
-            <text x="840" y="93" fill="#8e94a8" font-size="9.5" text-anchor="middle">at 8k &amp; 16k budget</text>
-          </svg>
         </div>
       </div>
 
       <footer class="s-foot">
-        <span>All 112 unit &amp; boundary tests + <code>./scripts/hooks/lint.sh</code> verified green on <code>exp/real96-retrieval-experiments</code> (<code>2464cc2dd</code>)</span>
-        <span>End of deck · 17 / 17</span>
+        <span><code>lexical-raw DO</code> = 75/89 @36 (<code>84.3%</code>) and 76/89 CG&lt;=36 (<code>85.4%</code>), 162x faster than CPU <code>flashrank</code> and 321x faster than <code>jina-mlx</code></span>
+        <span>17 / 20</span>
       </footer>
 
-      <aside class="notes">Four clean production tiers cover every budget from $0.00 offline MLX to $0.88 best-value hybrid to $3.49/1k peak accuracy (74.2% 8k, 78.6% 16k), while live Phase C re-pooling and Chunk-Graph target remaining pool and cross-topic gaps.</aside>
+      <aside class="notes">Phase 3A added +1.13pp at 16k via trailing explicit_ref bridges with 0 regressions, while Phase 3B showed pure-Python lexical-raw Durable Object scoring matches paid Cloud HTTP survival (85.4%) in 16ms at $0.00/1k.</aside>
+    </section>
+
+    <!-- SLIDE 18: NON-MLX / ZERO-GPU DEPLOYMENT PARETO -->
+    <section class="slide" data-ss-id="s-19">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>17 · Non-MLX / Zero-GPU Deployment Pareto</span>
+          <span class="eyebrow-tag">API $/1k Queries vs. 8k V2PK / V3CG Completeness (n=89 Pos)</span>
+        </div>
+        <h2>Durable Object <code>lexical-graph</code> matches MLX quality at 3.2× lower latency &amp; beats CPU ONNX</h2>
+      </header>
+
+      <div class="s-body">
+        <div class="card">
+          <span class="card-kicker">Cost ($/1k) vs. 8k Complete Recall (%) · Non-MLX Tracks Highlighted in Teal &amp; Sky</span>
+          <svg class="diagram-svg" viewBox="0 0 880 218" role="img" aria-label="Pareto scatter plot of cost in dollars per 1k queries versus 8k recall percent: DO Standalone $0.00 at 55.1%, Apple MLX + Luna $0.81 at 69.7%, CPU FlashRank + Luna $0.83 at 66.3%, DO LexicalGraph + Luna $1.08 at 69.7%, DO LexicalGraph + GLM $1.67 at 66.3%, v3 Cloud Luna $3.09 at 74.2%, v2 + V3CG Peak $3.49 at 74.2%, v3 Cloud GLM $3.53 at 71.9%, and baselines exp1a, base-luna, base-glm.">
+            <line x1="70" y1="25" x2="820" y2="25" stroke="#181c28" stroke-dasharray="3 3"/>
+            <line x1="70" y1="64" x2="820" y2="64" stroke="#181c28" stroke-dasharray="3 3"/>
+            <line x1="70" y1="103" x2="820" y2="103" stroke="#181c28" stroke-dasharray="3 3"/>
+            <line x1="70" y1="142" x2="820" y2="142" stroke="#181c28" stroke-dasharray="3 3"/>
+            <line x1="70" y1="181" x2="820" y2="181" stroke="#30384e"/>
+            <line x1="70" y1="25" x2="70" y2="181" stroke="#30384e"/>
+
+            <text x="60" y="28" fill="#8e94a8" font-size="9.5" text-anchor="end">76%</text>
+            <text x="60" y="67" fill="#8e94a8" font-size="9.5" text-anchor="end">70%</text>
+            <text x="60" y="106" fill="#8e94a8" font-size="9.5" text-anchor="end">64%</text>
+            <text x="60" y="145" fill="#8e94a8" font-size="9.5" text-anchor="end">58%</text>
+            <text x="60" y="184" fill="#8e94a8" font-size="9.5" text-anchor="end">52%</text>
+
+            <text x="70" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$0</text>
+            <text x="170" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$1</text>
+            <text x="270" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$2</text>
+            <text x="370" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$3</text>
+            <text x="470" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$4</text>
+            <text x="570" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$5</text>
+            <text x="670" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$6</text>
+            <text x="770" y="198" fill="#8e94a8" font-size="9.5" text-anchor="middle">$7</text>
+            <text x="445" y="213" fill="#8e94a8" font-size="9" text-anchor="middle">API Reranking Cost per 1,000 Queries ($/1k)</text>
+
+            <polyline points="70,160.9 151,66.0 178,66.0 379,36.7 419,36.7" fill="none" stroke="#2dd4bf" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.7"/>
+
+            <circle cx="70" cy="160.9" r="5.5" fill="#38bdf8" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="82" y="158" fill="#7dd3fc" font-size="9.5" font-weight="700">DO Standalone · $0.00 (55.1% · 20ms)</text>
+
+            <line x1="151" y1="66.0" x2="140" y2="45" stroke="#a78bfa" stroke-width="1"/>
+            <circle cx="151" cy="66.0" r="5" fill="#a78bfa" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="80" y="41" fill="#c4b5fd" font-size="9.2" font-weight="600">Apple MLX + Luna ($0.81)</text>
+
+            <line x1="153" y1="88.1" x2="136" y2="104" stroke="#94a3b8" stroke-width="1"/>
+            <circle cx="153" cy="88.1" r="5" fill="#94a3b8" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="84" y="115" fill="#cbd5e1" font-size="9.2">CPU FlashRank + Luna · $0.83 (66.3% · 5.52s)</text>
+
+            <circle cx="178" cy="66.0" r="8" fill="#2dd4bf" opacity="0.22"/>
+            <circle cx="178" cy="66.0" r="5.8" fill="#2dd4bf" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="199" y="62" fill="#5eead4" font-size="9.6" font-weight="700">Durable Obj + Luna · $1.08 (69.7% · 2.63s)</text>
+
+            <circle cx="237" cy="88.1" r="5" fill="#38bdf8" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="256" y="97" fill="#7dd3fc" font-size="9.2">DO + GLM · $1.67 (66.3% · Abs 0.71)</text>
+
+            <circle cx="379" cy="36.7" r="5.5" fill="#38bdf8" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="378" y="29" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="end">v3 Cloud Luna · $3.09 (74.2%)</text>
+
+            <circle cx="419" cy="36.7" r="8" fill="#2dd4bf" opacity="0.22"/>
+            <circle cx="419" cy="36.7" r="5.8" fill="#2dd4bf" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="440" y="36" fill="#5eead4" font-size="9.6" font-weight="700">v2 + V3CG Peak · $3.49 (74.2% 8k / 79.8% 16k)</text>
+
+            <circle cx="423" cy="51.7" r="5" fill="#7dd3fc" stroke="#0b0d14" stroke-width="1.5"/>
+            <text x="444" y="54" fill="#b6bac8" font-size="9.2">v3 Cloud GLM · $3.53 (71.9% / 78.6%)</text>
+
+            <circle cx="414" cy="66.0" r="4.2" fill="#64748b"/>
+            <text x="434" y="74" fill="#8e94a8" font-size="8.9">v1 exp1a · $3.44 (69.7%)</text>
+
+            <circle cx="537" cy="131.6" r="4.2" fill="#64748b"/>
+            <text x="548" y="135" fill="#8e94a8" font-size="8.9">base-luna · $4.67 (59.6%)</text>
+
+            <circle cx="766" cy="117.3" r="4.2" fill="#64748b"/>
+            <text x="755" y="114" fill="#8e94a8" font-size="8.9" text-anchor="end">base-glm · $6.96 (61.8%)</text>
+          </svg>
+        </div>
+
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">Durable Object Winner ($1.08 / 1k)</span>
+            <div class="card-title">Ties MLX at 8k, Beats at 16k &amp; MRR</div>
+            <p class="card-text"><code>v3-do-lexgraph-cg-luna</code> scores <strong>69.7% 8k / 76.4% 16k</strong> (vs MLX <code>69.7% / 71.9%</code>), records all-time high <strong>MRR 0.707</strong> &amp; <strong>60.7% Src@1</strong>, and runs in <strong>2.63s</strong> (<strong>3.2×</strong> faster than MLX <code>8.39s</code>).</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Why FlashRank CPU ONNX Lost</span>
+            <div class="card-title">Pure Python Beats 21.6MB ONNX</div>
+            <p class="card-text"><code>CPU FlashRank + Luna</code> (<code>$0.83/1k</code>) reached only <strong>66.3% 8k / 69.7% 16k</strong> at <strong>5.52s</strong> because generic MS-MARCO Stage-1 drops multi-hop narrative &amp; code evidence. Pure-Python <code>lexical-graph</code> needs no model weights.</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Zero-API Edge &amp; Cloud Ceiling</span>
+            <div class="card-title">$0.00 Edge → $3.09 Cloud Peak</div>
+            <p class="card-text">Zero-API <code>DO Standalone</code> reaches <strong>55.1% 8k / 61.8% 16k</strong> in <strong>0.02s</strong> (<strong>46.1% Src@1</strong>), while <code>v3-cloud-cg-luna</code> matches peak <strong>74.2% 8k</strong> (<strong>77.5% 16k</strong>) at <strong>$3.09/1k</strong> without Apple MLX.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Data source: <code>benchmarks/real96-retrieval-experiments/v3_summary_sanitized.json</code> · All 9 v3 arms recorded 0 fallbacks</span>
+        <span>18 / 20</span>
+      </footer>
+
+      <aside class="notes">On the non-MLX Pareto frontier, pure-Python Durable Object lexical-graph + Luna hits 69.7% 8k / 76.4% 16k in 2.63s at $1.08/1k, decisively beating CPU FlashRank ONNX (66.3%/69.7% in 5.52s) and outperforming Apple MLX at 16k and 3.2x faster latency.</aside>
+    </section>
+
+    <!-- SLIDE 19: REAL96 V3 COMPLETE 9-ARM SCOREBOARD -->
+    <section class="slide" data-ss-id="s-20">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>18 · Real96 v3 · Complete 9-Arm Scoreboard &amp; Category Wins</span>
+          <span class="eyebrow-tag">0 Fallbacks Across All 9 Arms · n=89 Pos + 7 Neg</span>
+        </div>
+        <h2>All 9 v3 arms side by side: 60.7% Src@1, MRR 0.707, and +14.2pp cross_topic lift</h2>
+      </header>
+
+      <div class="s-body">
+        <div class="table-wrap">
+          <table class="compact">
+            <thead>
+              <tr>
+                <th>Arm</th>
+                <th>Track</th>
+                <th class="num">$/1k</th>
+                <th class="num">p50</th>
+                <th class="num">FB</th>
+                <th class="num">ORIG 8k</th>
+                <th class="num">Src@1</th>
+                <th class="num">MRR</th>
+                <th class="num">V2PK 8k</th>
+                <th class="num">V3CG 4 / 8 / 16</th>
+                <th class="num">Abs R/P</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="row-hi"><td><strong><em>Ref:</em> <code>v2-b-clean-abs-glm + V3CG</code></strong></td><td><code>Cloud HTTP</code></td><td class="num"><strong>$3.49</strong></td><td class="num"><strong>2.48s</strong></td><td class="num">0</td><td class="num">67.4%</td><td class="num">56.2%</td><td class="num">0.664</td><td class="num"><strong>74.2%</strong></td><td class="num"><strong>61.8 / 74.2 / 79.8</strong></td><td class="num">0.43 / 1.00</td></tr>
+              <tr><td><code>v3-cloud-cg-glm-low</code></td><td><code>Cloud HTTP</code></td><td class="num">$3.53</td><td class="num">2.47s</td><td class="num">0</td><td class="num">64.0%</td><td class="num"><strong>60.7%</strong></td><td class="num">0.691</td><td class="num">70.8%</td><td class="num">60.7 / 71.9 / 78.6</td><td class="num">0.57 / 1.00</td></tr>
+              <tr><td><code>v3-cloud-cg-luna-low</code></td><td><code>Cloud HTTP</code></td><td class="num"><strong>$3.09</strong></td><td class="num">3.99s</td><td class="num">0</td><td class="num">65.2%</td><td class="num">49.4%</td><td class="num">0.626</td><td class="num"><strong>74.2%</strong></td><td class="num">57.3 / <strong>74.2</strong> / 77.5</td><td class="num">0.00 / 1.00</td></tr>
+              <tr><td><code>v3-do-lexgraph-standalone</code></td><td><code>Durable Obj</code></td><td class="num"><strong>$0.00</strong></td><td class="num"><strong>0.02s</strong></td><td class="num">0</td><td class="num">51.7%</td><td class="num">46.1%</td><td class="num">0.573</td><td class="num">55.1%</td><td class="num">46.1 / 55.1 / 61.8</td><td class="num">0.00 / 1.00</td></tr>
+              <tr class="row-teal"><td><strong><code>v3-do-lexgraph-cg-luna-low</code></strong></td><td><code>Durable Obj</code></td><td class="num"><strong>$1.08</strong></td><td class="num">2.63s</td><td class="num">0</td><td class="num">60.7%</td><td class="num"><strong>60.7%</strong></td><td class="num"><strong>0.707</strong></td><td class="num">69.7%</td><td class="num">53.9 / <strong>69.7 / 76.4</strong></td><td class="num">0.00 / 1.00</td></tr>
+              <tr><td><code>v3-do-lexgraph-cg-glm-low</code></td><td><code>Durable Obj</code></td><td class="num">$1.67</td><td class="num">2.31s</td><td class="num">0</td><td class="num">59.6%</td><td class="num">55.1%</td><td class="num">0.668</td><td class="num">66.3%</td><td class="num">53.9 / 66.3 / 76.4</td><td class="num"><strong>0.71 / 1.00</strong></td></tr>
+              <tr><td><code>v3-cpu-flashrank-cg-luna-low</code></td><td><code>CPU ONNX</code></td><td class="num">$0.83</td><td class="num">5.52s</td><td class="num">0</td><td class="num">57.3%</td><td class="num">48.3%</td><td class="num">0.593</td><td class="num">66.3%</td><td class="num">53.9 / 66.3 / 69.7</td><td class="num">0.00 / 1.00</td></tr>
+              <tr><td><code>v3-cpu-flashrank-cg-glm-low</code></td><td><code>CPU ONNX</code></td><td class="num">$1.31</td><td class="num">4.91s</td><td class="num">0</td><td class="num">58.4%</td><td class="num">55.1%</td><td class="num">0.639</td><td class="num">64.0%</td><td class="num">53.9 / 64.0 / 67.4</td><td class="num">0.57 / 1.00</td></tr>
+              <tr><td><code>v3-mlx-cg-luna-low</code></td><td><code>Apple MLX</code></td><td class="num"><strong>$0.81</strong></td><td class="num">8.39s</td><td class="num">0</td><td class="num">59.6%</td><td class="num">48.3%</td><td class="num">0.606</td><td class="num">69.7%</td><td class="num">58.4 / 69.7 / 71.9</td><td class="num">0.00 / 1.00</td></tr>
+              <tr><td><code>v3-mlx-cg-glm-low</code></td><td><code>Apple MLX</code></td><td class="num">$1.26</td><td class="num">7.53s</td><td class="num">0</td><td class="num">60.7%</td><td class="num">51.7%</td><td class="num">0.633</td><td class="num">68.5%</td><td class="num">56.2 / 68.5 / 75.3</td><td class="num">0.57 / 1.00</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">Multi-Doc Cross-Topic Breakthrough</span>
+            <div class="card-title">cross_topic@16k Hits 57.1%</div>
+            <p class="card-text"><code>v3-do-lexgraph-cg-luna</code> reaches <strong>57.1%</strong> on <code>cross_topic@16k</code> (vs <code>35.7%</code> 8k / <code>42.9%</code> 16k on <code>v3-cloud-luna</code>) — while <code>v3-cloud-luna</code> wins <strong>+13/-2</strong> paired vs baseline.</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Category Ceilings Across Tracks</span>
+            <div class="card-title">100% Exact-Fact &amp; Causal</div>
+            <p class="card-text"><code>DO + Luna</code> hits <strong>100% exact_fact</strong> &amp; <strong>92.9%→100% causal</strong>; <code>v3-cloud-cg-glm</code> sets new highs on <strong>status@16k (68.8%)</strong>, <strong>temporal@8k (92.9%)</strong>, and <strong>93.8% exact_fact</strong>.</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Abstention &amp; Execution Hygiene</span>
+            <div class="card-title">0 Fallbacks · 71% Trap Guard</div>
+            <p class="card-text">Every single arm recorded <strong>0</strong> Stage-2 fallbacks. <code>v3-do-lexgraph-cg-glm</code> caught <strong>0.71 / 1.00</strong> negative traps (<code>0%</code> FA); <code>Combo 1 SetR</code> remains available for strict <strong>1.00 / 1.00</strong>.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Data source: <code>benchmarks/real96-retrieval-experiments/v3_summary_sanitized.json</code> · 0 private queries or paths included</span>
+        <span>19 / 20</span>
+      </footer>
+
+      <aside class="notes">Full 9-arm v3 table plus the Phase 3A v2+V3CG peak row: v3-do-lexgraph-cg-luna leads Src@1 (60.7%), MRR (0.707), and cross_topic@16k (57.1%) without MLX/GPU, while v3-cloud-cg-glm hits 60.7% Src@1, 68.8% status@16k, and 78.6% 16k.</aside>
+    </section>
+
+    <!-- SLIDE 20: INFRASTRUCTURE-FIRST PRODUCTION DEPLOYMENT MATRIX -->
+    <section class="slide" data-ss-id="s-14">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>19 · Infrastructure-First Production Deployment Matrix</span>
+          <span class="eyebrow-tag">Branch exp/real96-retrieval-experiments · 117 Tests Green</span>
+        </div>
+        <h2>Four deployment tiers for Durable Objects, CPU servers, Cloud HTTP, and Apple Silicon</h2>
+        <p class="lede">Hindsight now delivers validated zero-GPU production options alongside cloud-peak accuracy — with <code>0</code> MLX or ONNX lock-in on servers and edge runtimes.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-2">
+          <div class="card teal-box">
+            <span class="card-kicker">Tier 1 · Durable Object / Serverless ($1.08 / 1k · 2.63s · $0.00 Mode 20ms)</span>
+            <div class="card-title"><code>funnel_provider="lexical-graph"</code> + Luna (or Standalone)</div>
+            <p class="card-text">Pure-Python <code>LexicalGraphStage1CrossEncoder</code> (<strong>16ms</strong> Stage-1, <strong>85.4%</strong> gold survival, 0 GPU/ONNX). Hits <strong>69.7% 8k / 76.4% 16k</strong>, <strong>60.7% Src@1</strong>, record <strong>MRR 0.707</strong>, and <strong>57.1% cross_topic@16k</strong> (or <code>DO + GLM</code> at <code>$1.67/1k</code> for <code>0.71/1.00</code> trap guard; <code>$0.00</code> standalone reaches <code>55.1%/61.8%</code>).</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Tier 2 · Cloud HTTP Peak ($3.09–$3.49 / 1k · 2.48s–3.99s)</span>
+            <div class="card-title"><code>jev-1.14</code> Stage-1 + <code>V3CG</code> Explicit-Ref Bridges</div>
+            <p class="card-text">Highest overall accuracy: <code>v2-b-clean-abs-glm + V3CG</code> hits <strong>61.8% 4k / 74.2% 8k / 79.8% 16k</strong> (<code>$3.49/1k</code>, <code>2.48s</code>, <code>+7/-0</code> vs v1), while <code>v3-cloud-cg-luna</code> reaches <strong>74.2% 8k / 77.5% 16k</strong> at <strong>$3.09/1k</strong> (<code>+13/-2</code> vs baseline). Add <code>Combo 1 SetR</code> when <code>1.00/1.00</code> abstention is mandatory.</p>
+          </div>
+          <div class="card">
+            <span class="card-kicker">Tier 3 · Standard CPU Server (No GPU Required)</span>
+            <div class="card-title">Prefer Pure-Python <code>lexical-graph</code> Over 21.6MB FlashRank ONNX</div>
+            <p class="card-text">Supported <code>flashrank</code> CPU ONNX (<code>ms-marco-MiniLM-L-12-v2</code>) scored <strong>66.3% 8k / 69.7% 16k</strong> at <code>5.52s</code> (<code>$0.83/1k</code> w/ Luna). Zero-dependency <code>lexical-graph</code> beats it cleanly on accuracy (<strong>+3.4pp 8k</strong>, <strong>+6.7pp 16k</strong>), Stage-1 latency (<strong>162×</strong> faster: <code>16ms</code> vs <code>2.59s</code>), and container footprint.</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Tier 4 · Optional Apple Silicon Local ($0.81 / 1k · 8.39s)</span>
+            <div class="card-title"><code>funnel_provider="jina-mlx"</code> + <code>V3CG</code> (Local Neural Stage-1)</div>
+            <p class="card-text">For macOS hosts preferring local neural Stage-1: <strong>58.4% 4k / 69.7% 8k / 71.9% 16k</strong> with Luna (<code>$0.81/1k</code>) or <strong>68.5% 8k / 75.3% 16k</strong> with GLM (<code>$1.26/1k</code>, <code>0.57/1.00</code> abstention), trading <code>3.2×</code> slower latency vs Durable-Object <code>lexical-graph</code>.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>All 117 search/reranker unit &amp; boundary tests + <code>./scripts/hooks/lint.sh</code> verified green on <code>exp/real96-retrieval-experiments</code></span>
+        <span>End of deck · 20 / 20</span>
+      </footer>
+
+      <aside class="notes">Infrastructure-first tier guide: Durable Object lexical-graph + Luna ($1.08/1k, 2.63s, 69.7%/76.4%, MRR 0.707) and $0.00 standalone cover zero-GPU servers/DOs; Cloud HTTP + V3CG peaks at 74.2% 8k / 79.8% 16k; pure-Python lexical-graph outperforms CPU FlashRank ONNX.</aside>
     </section>
 
   </main>
