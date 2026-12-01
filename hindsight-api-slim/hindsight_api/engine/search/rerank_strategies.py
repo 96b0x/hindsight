@@ -575,6 +575,7 @@ class CascadingCrossEncoder(CrossEncoderModel):
         min_extra_s1: float = 0.25,
         place_extras_at_end: bool = True,
         stage2_doc_transformer: Callable[[str, list[int], list[str], list[float]], list[str]] | None = None,
+        stage1_slice_hook: (Callable[[str, list[int], list[int], list[str], list[float]], list[int]] | None) = None,
     ) -> None:
         self.stage1 = stage1
         self.stage2 = stage2
@@ -587,6 +588,7 @@ class CascadingCrossEncoder(CrossEncoderModel):
         self.min_extra_s1 = float(min_extra_s1)
         self.place_extras_at_end = bool(place_extras_at_end)
         self.stage2_doc_transformer = stage2_doc_transformer
+        self.stage1_slice_hook = stage1_slice_hook
         self.last_surviving_counts: list[int] = []
 
     @property
@@ -692,6 +694,16 @@ class CascadingCrossEncoder(CrossEncoderModel):
                     stage1_scores,
                     self.funnel_top_k,
                     adaptive_tie_cap=self.adaptive_tie_cap,
+                )
+            if self.stage1_slice_hook is not None:
+                surviving = list(
+                    self.stage1_slice_hook(
+                        query,
+                        list(surviving),
+                        ordered,
+                        [doc for _, doc in group_pairs],
+                        [float(s) for s in stage1_scores],
+                    )
                 )
             eff_top_k = len(surviving)
             self.last_surviving_counts.append(eff_top_k)
