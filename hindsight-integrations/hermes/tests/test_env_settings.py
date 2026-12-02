@@ -79,3 +79,71 @@ def test_a_routed_profile_never_reads_the_shared_config(hermes_env, monkeypatch,
         monkeypatch.setattr(plugin._secret_scope, "serves_routed_profile", lambda: routed, raising=False)
 
     assert plugin._load_config()["apiKey"] == expected_key
+
+
+def test_v5_semantic_and_openrouter_settings_materialize_and_reuse_llm_key(tmp_path, monkeypatch):
+    from pathlib import Path
+    from hindsight_hermes import embedded
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    config = {
+        "profile": "hermes-v5",
+        "llm_provider": "openrouter",
+        "llm_model": "openai/gpt-6-luna",
+        "llm_base_url": "https://openrouter.ai/api/v1",
+        "llm_api_key": "sk-or-test-123",
+        "retain_chunk_strategy": "semantic_decision",
+        "retain_chunk_min_chars": 250,
+        "retain_chunk_max_chars": 4500,
+        "retain_chunk_split_threshold": 0.55,
+        "retain_chunk_separate_frontmatter": True,
+        "embeddings_provider": "openai",
+        "embeddings_model": "google/gemini-embedding-2",
+        "embeddings_base_url": "https://openrouter.ai/api/v1",
+        "embeddings_dimensions": 1536,
+        "decision_model_provider": "typesafe",
+        "decision_model_model": "typesafe/jev-1.14",
+        "decision_model_base_url": "https://openrouter.ai/api",
+        "reranker_provider": "decision_model",
+        "recall_stitch_adjacent_chunks": True,
+    }
+    env_path = embedded._materialize_embedded_profile_env(config)
+    written = embedded._load_simple_env(env_path)
+    assert written["HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"] == "semantic_decision"
+    assert written["HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS"] == "4500"
+    assert written["HINDSIGHT_API_RETAIN_CHUNK_SEPARATE_FRONTMATTER"] == "true"
+    assert written["HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL"] == "google/gemini-embedding-2"
+    assert written["HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS"] == "1536"
+    assert written["HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY"] == "sk-or-test-123"
+    assert written["HINDSIGHT_API_DECISION_MODEL_PROVIDER"] == "typesafe"
+    assert written["HINDSIGHT_API_DECISION_MODEL_MODEL"] == "typesafe/jev-1.14"
+    assert written["HINDSIGHT_API_DECISION_MODEL_API_KEY"] == "sk-or-test-123"
+    assert written["HINDSIGHT_API_RERANKER_PROVIDER"] == "decision_model"
+    assert written["HINDSIGHT_API_RECALL_STITCH_ADJACENT_CHUNKS"] == "true"
+    assert embedded._profile_env_drifted(config) is False
+
+
+def test_omitted_v5_keys_preserve_hand_edited_profile_env_without_drift(tmp_path, monkeypatch):
+    from pathlib import Path
+    from hindsight_hermes import embedded
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    config = {
+        "profile": "hermes",
+        "llm_provider": "openrouter",
+        "llm_model": "openai/gpt-6-luna",
+        "llm_base_url": "https://openrouter.ai/api/v1",
+        "llm_api_key": "sk-or-test-456",
+    }
+    env_path = embedded._embedded_profile_env_path(config)
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    built = embedded._build_embedded_profile_env(config)
+    built["HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL"] = "google/gemini-embedding-2"
+    built["HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"] = "semantic_decision"
+    env_path.write_text("".join(f"{k}={v}\n" for k, v in built.items()), encoding="utf-8")
+
+    assert embedded._profile_env_drifted(config) is False
+    embedded._materialize_embedded_profile_env(config)
+    reloaded = embedded._load_simple_env(env_path)
+    assert reloaded["HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL"] == "google/gemini-embedding-2"
+    assert reloaded["HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"] == "semantic_decision"

@@ -438,3 +438,25 @@ async def test_chunk_bm25_uses_length_normalized_ts_rank_cd() -> None:
     pg_conn.fetch.assert_awaited_once()
     sql = pg_conn.fetch.call_args.args[0]
     assert ", 33)" in sql
+
+
+def test_retain_decision_engine_reuses_cached_client() -> None:
+    from types import SimpleNamespace
+
+    from hindsight_api.config import DecisionModelConfig
+    from hindsight_api.engine.retain.orchestrator import _build_semantic_boundary_scorer
+
+    dm_cfg = DecisionModelConfig(
+        provider="typesafe",
+        api_key="sk-test-cache",
+        model="typesafe/jev-1.14",
+        base_url="https://openrouter.ai/api",
+        timeout=30.0,
+        max_concurrent=4,
+        max_request_tokens=24000,
+    )
+    cfg = SimpleNamespace(retain_decision_model_config=lambda: dm_cfg)
+    s1 = _build_semantic_boundary_scorer("semantic_decision", cfg, None)
+    s2 = _build_semantic_boundary_scorer("semantic_decision", cfg, None)
+    assert s1 is not None and s2 is not None
+    assert s1._client is s2._client

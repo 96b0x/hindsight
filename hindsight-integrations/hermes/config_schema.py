@@ -52,6 +52,29 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             description="Attach canonical source chunks alongside recalled memories to preserve exact wording and details.",
         ),
         ProviderField(
+            key="recall_max_chunk_tokens",
+            label="Max chunk tokens",
+            kind=KIND_TEXT,
+            default="4096",
+            inline=True,
+            description="Maximum tokens allocated for canonical source chunks when recall_include_chunks is enabled.",
+        ),
+        ProviderField(
+            key="retain_chunk_strategy",
+            label="Chunking strategy",
+            kind=KIND_SELECT,
+            default="mechanical",
+            inline=True,
+            description="Retain chunking mode for local embedded daemons: mechanical, semantic_decision (Jev), or semantic_llm.",
+            options=(
+                ProviderFieldOption("mechanical", "Mechanical", "Fixed character chunking"),
+                ProviderFieldOption(
+                    "semantic_decision", "Semantic Decision (Jev)", "Variable-size semantic chunks via DecisionModel"
+                ),
+                ProviderFieldOption("semantic_llm", "Semantic LLM", "Variable-size semantic chunks via LLM"),
+            ),
+        ),
+        ProviderField(
             key="mode",
             label="Mode",
             kind=KIND_SELECT,
