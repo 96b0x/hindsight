@@ -277,3 +277,48 @@ async def test_retain_orchestrator_preserves_variable_pre_chunks_and_frontmatter
     finally:
         rerank_candidate_metadata.reset(tok)
     assert sc[0] > sc[1]
+
+
+def test_iter_raw_sub_batches_slices_pre_chunks_without_duplication() -> None:
+    from hindsight_api.engine.memory_engine import _iter_raw_sub_batches
+
+    pre_chunks = [f"Chunk {i}: " + ("tokenword " * 40).strip() for i in range(8)]
+    full_body = "\n\n".join(pre_chunks)
+    item = {"content": full_body, "document_id": "big.md", "pre_chunks": list(pre_chunks)}
+
+    batches = list(
+        _iter_raw_sub_batches(
+            [item],
+            tokens_per_batch=120,
+            chunk_size=3000,
+            max_attachments_per_chunk=10,
+        )
+    )
+    assert len(batches) > 1
+    reconstructed: list[str] = []
+    for batch in batches:
+        assert len(batch.contents) == 1
+        assert batch.full_document_body == full_body
+        slice_chunks = batch.contents[0]["pre_chunks"]
+        assert batch.chunk_count == len(slice_chunks)
+        assert slice_chunks
+        reconstructed.extend(slice_chunks)
+    assert reconstructed == pre_chunks
+
+
+def test_iter_raw_sub_batches_counts_pre_chunks_for_normal_items() -> None:
+    from hindsight_api.engine.memory_engine import _iter_raw_sub_batches
+
+    item_a = {"content": "unused A", "document_id": "a.md", "pre_chunks": ["a1", "a2", "a3"]}
+    item_b = {"content": "unused B", "document_id": "b.md", "pre_chunks": ["b1", "b2"]}
+    batches = list(
+        _iter_raw_sub_batches(
+            [item_a, item_b],
+            tokens_per_batch=10_000,
+            chunk_size=3000,
+            max_attachments_per_chunk=10,
+        )
+    )
+    assert len(batches) == 1
+    assert batches[0].chunk_count == 5
+    assert batches[0].origins == [0, 1]

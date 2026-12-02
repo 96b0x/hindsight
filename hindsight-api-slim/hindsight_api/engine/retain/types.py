@@ -139,6 +139,9 @@ class RetainContentDict(TypedDict, total=False):
         append_operation_id: The queued operation an ``append`` item was submitted as
             (optional). Internal — set by the worker's task handler, so that the operation
             running again does not append the same text twice (#7444).
+        pre_chunks: Pre-computed text chunks for this content item (optional). When
+            supplied, retain preserves these chunk boundaries instead of re-splitting
+            ``content``.
     """
 
     content: str  # Required
@@ -155,6 +158,7 @@ class RetainContentDict(TypedDict, total=False):
     update_mode: Literal["replace", "append"]
     force_reextract: bool
     append_operation_id: str
+    pre_chunks: list[str]
 
 
 @dataclass
