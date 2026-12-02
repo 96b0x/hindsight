@@ -381,7 +381,7 @@ async def retrieve_raw_chunk_fts_sql(
     sql = (
         f"WITH matched_chunks AS ("
         f"    SELECT chunk_id,"
-        f"           ts_rank_cd(to_tsvector('{bm25_language}', chunk_text), to_tsquery('{bm25_language}', $3)) AS bm25_score"
+        f"           ts_rank_cd(to_tsvector('{bm25_language}', chunk_text), to_tsquery('{bm25_language}', $3), 33) AS bm25_score"
         f"    FROM {chunks_table}"
         f"    WHERE bank_id = $1"
         f"      AND to_tsvector('{bm25_language}', chunk_text) @@ to_tsquery('{bm25_language}', $3)"

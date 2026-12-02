@@ -11077,11 +11077,13 @@ class MemoryEngine(MemoryEngineInterface):
                     if request.reranker_max_candidates is not None
                     else get_config().reranker_max_candidates
                 )
-                # Sort by RRF score (boosted per-strategy if configured) and take top
-                # candidates only when the pool exceeds the cap. Under the cap the boost
-                # does not run and rrf_score is left as fusion wrote it (#3956, #4008).
+                # Collapse sibling fact fan-out per chunk before reranker trimming so
+                # large semantic chunks cannot crowd out distinct chunks, then sort/trim.
+                from .search.fusion import collapse_chunk_duplicates
                 from .search.recall_boost import trim_merged_candidates
 
+                if len(merged_candidates) > max_candidates:
+                    merged_candidates = collapse_chunk_duplicates(merged_candidates, max_per_chunk=2)
                 strategy_boosts = get_config().recall_strategy_boosts
                 trimmed = trim_merged_candidates(merged_candidates, max_candidates, strategy_boosts)
                 merged_candidates = trimmed.kept
@@ -11499,6 +11501,14 @@ class MemoryEngine(MemoryEngineInterface):
                                 doc_chunk_pairs=top_stitch_pairs,
                             )
 
+                    # Adaptive per-chunk token cap prevents a single oversized semantic chunk
+                    # from consuming the majority of max_chunk_tokens when several chunks matched.
+                    per_chunk_token_cap = (
+                        min(650, max(256, request.max_chunk_tokens // 4))
+                        if len(chunk_ids_ordered) >= 4 and request.max_chunk_tokens >= 1024
+                        else None
+                    )
+
                     # Process chunks in relevance order, respecting token budget
                     for rank_idx, chunk_id in enumerate(chunk_ids_ordered):
                         if chunk_id not in chunks_lookup:
@@ -11506,7 +11516,10 @@ class MemoryEngine(MemoryEngineInterface):
 
                         row = chunks_lookup[chunk_id]
                         chunk_text = cast(str, row["chunk_text"])
-                        if stitch_enabled and rank_idx < 3 and adj_lookup:
+                        chunk_was_truncated = False
+                        # Only stitch neighbors onto compact primary chunks; multi-KB semantic chunks
+                        # already carry surrounding section context.
+                        if stitch_enabled and rank_idx < 3 and adj_lookup and len(chunk_text) < 1800:
                             from .search.chunk_window import stitch_adjacent_chunk_window, tokenize_terms
 
                             if query_terms_for_chunks is None:
@@ -11525,6 +11538,19 @@ class MemoryEngine(MemoryEngineInterface):
                                 )
 
                         chunk_tokens = count_tokens(chunk_text)
+                        if per_chunk_token_cap is not None and chunk_tokens > per_chunk_token_cap:
+                            from .search.chunk_window import extract_head_and_query_window, tokenize_terms
+
+                            if query_terms_for_chunks is None:
+                                query_terms_for_chunks = set(tokenize_terms(request.query))
+                            windowed = extract_head_and_query_window(
+                                chunk_text,
+                                query_terms_for_chunks,
+                                max_chars=max(400, per_chunk_token_cap * 5),
+                            )
+                            chunk_text = truncate_to_tokens(windowed, per_chunk_token_cap).text
+                            chunk_tokens = count_tokens(chunk_text)
+                            chunk_was_truncated = True
 
                         if total_chunk_tokens + chunk_tokens > request.max_chunk_tokens:
                             remaining_tokens = request.max_chunk_tokens - total_chunk_tokens
@@ -11547,7 +11573,9 @@ class MemoryEngine(MemoryEngineInterface):
                             break
                         else:
                             chunks_dict[chunk_id] = ChunkInfo(
-                                chunk_text=chunk_text, chunk_index=row["chunk_index"], truncated=False
+                                chunk_text=chunk_text,
+                                chunk_index=row["chunk_index"],
+                                truncated=chunk_was_truncated,
                             )
                             total_chunk_tokens += chunk_tokens
 

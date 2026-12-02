@@ -397,3 +397,44 @@ async def test_character_budget_prompts_and_soft_length_decay_with_orphan_merge(
     )
     assert len(orp_chunks) == 2
     assert orp_chunks[1].text.endswith("Tail.")
+
+
+def test_collapse_chunk_duplicates_caps_fanout_and_rewards_multi_fact() -> None:
+    from hindsight_api.engine.search.fusion import collapse_chunk_duplicates
+    from hindsight_api.engine.search.types import MergedCandidate, RetrievalResult
+
+    def _cand(uid: str, chunk_id: str | None, score: float) -> MergedCandidate:
+        return MergedCandidate(
+            retrieval=RetrievalResult(id=uid, text=f"fact {uid}", fact_type="world", chunk_id=chunk_id),
+            rrf_score=score,
+        )
+
+    cands = [
+        _cand("a1", "chk-a", 0.040),
+        _cand("a2", "chk-a", 0.039),
+        _cand("a3", "chk-a", 0.038),
+        _cand("a4", "chk-a", 0.037),
+        _cand("b1", "chk-b", 0.036),
+        _cand("no_chunk", None, 0.035),
+    ]
+    out = collapse_chunk_duplicates(cands, max_per_chunk=2, multi_fact_bonus=0.08)
+    ids = [c.id for c in out]
+    assert ids == ["a1", "a2", "b1", "no_chunk"]
+    # Primary hit from chk-a received a proportional multi-fact corroboration bump (> 0.040),
+    # while second hit a2 retains its base score.
+    assert out[0].rrf_score > 0.040
+    assert out[1].rrf_score == pytest.approx(0.039)
+
+
+@pytest.mark.asyncio
+async def test_chunk_bm25_uses_length_normalized_ts_rank_cd() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hindsight_api.engine.memories.pg.recall import retrieve_raw_chunk_fts_sql
+
+    pg_conn = SimpleNamespace(backend_type="postgresql", fetch=AsyncMock(return_value=[]))
+    await retrieve_raw_chunk_fts_sql(pg_conn, "semantic chunking", "bank-1", ["world"], 10)
+    pg_conn.fetch.assert_awaited_once()
+    sql = pg_conn.fetch.call_args.args[0]
+    assert ", 33)" in sql
