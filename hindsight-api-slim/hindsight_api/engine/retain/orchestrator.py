@@ -3033,21 +3033,49 @@ async def _streaming_retain_batch(
     # attribution, so texts from different banks must not share a request.
     coalescing_embedder = CoalescingEmbedder(embeddings_model)
 
+    # Propagate leading front-matter metadata (title/date/tags/status) to body chunks'
+    # extraction context without mutating stored chunk_text.
+    from .semantic_chunking import _extract_leading_frontmatter, format_frontmatter_context_header
+
+    first_chunk_by_content: dict[int, int] = {}
+    for g_idx, c_idx in enumerate(chunk_to_content):
+        if c_idx not in first_chunk_by_content:
+            first_chunk_by_content[c_idx] = g_idx
+    doc_body_fm = (
+        format_frontmatter_context_header(_extract_leading_frontmatter(full_document_body)[0])
+        if full_document_body
+        else ""
+    )
+    fm_header_by_content: dict[int, str] = {}
+    for c_idx, first_g_idx in first_chunk_by_content.items():
+        header = ""
+        if 0 <= first_g_idx < len(all_pre_chunks):
+            fm_txt, _, _ = _extract_leading_frontmatter(all_pre_chunks[first_g_idx])
+            header = format_frontmatter_context_header(fm_txt)
+        fm_header_by_content[c_idx] = header or doc_body_fm
+
     # ---- LLM Producer ----
     # Fires all chunk extractions as concurrent tasks (bounded by the LLM
     # semaphore inside fact_extraction to 32 concurrent).  As each completes
     # it pushes the enriched result into the queue for the DB consumer.
     async def _llm_producer() -> None:
         async def _extract_one(global_idx: int, chunk_text: str, before: str, after: str) -> None:
-            source = contents[chunk_to_content[global_idx]] if contents else _default_content
+            content_idx = chunk_to_content[global_idx] if contents else 0
+            source = contents[content_idx] if contents else _default_content
             event_date = source.event_date
             if prior_dates is not None and source.event_date_defaulted and event_date is not None:
                 first_retained = prior_dates.for_chunk(chunk_storage.compute_chunk_hash(chunk_text))
                 if first_retained is not None:
                     event_date = first_retained.astimezone(event_date.tzinfo)
+            fm_header = fm_header_by_content.get(content_idx, "") if contents else ""
+            is_first_chunk_of_item = global_idx == first_chunk_by_content.get(content_idx)
+            is_fm_chunk = is_first_chunk_of_item and _extract_leading_frontmatter(chunk_text)[0] is not None
+            effective_context = source.context
+            if fm_header and not is_fm_chunk:
+                effective_context = f"{source.context}\n{fm_header}".strip() if source.context else fm_header
             content = RetainContent(
                 content=chunk_text,
-                context=source.context,
+                context=effective_context,
                 event_date=event_date,
                 metadata=source.metadata,
                 entities=source.entities,

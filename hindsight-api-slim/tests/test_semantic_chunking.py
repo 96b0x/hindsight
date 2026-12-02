@@ -322,3 +322,78 @@ def test_iter_raw_sub_batches_counts_pre_chunks_for_normal_items() -> None:
     assert len(batches) == 1
     assert batches[0].chunk_count == 5
     assert batches[0].origins == [0, 1]
+
+
+def test_format_frontmatter_context_header_prioritizes_metadata() -> None:
+    from hindsight_api.engine.retain.semantic_chunking import format_frontmatter_context_header
+
+    fm = """---
+custom_flag: true
+date: 2026-08-06
+status: active
+tags:
+  - cloudflare
+  - memory
+title: Durable Object Architecture
+---"""
+    header = format_frontmatter_context_header(fm, max_chars=220)
+    assert header.startswith("[Document metadata: ")
+    assert "title=Durable Object Architecture" in header
+    assert "date=2026-08-06" in header
+    assert "status=active" in header
+    assert "tags=cloudflare, memory" in header
+    assert len(header) <= 220
+    assert format_frontmatter_context_header(None) == ""
+
+
+@pytest.mark.asyncio
+async def test_character_budget_prompts_and_soft_length_decay_with_orphan_merge() -> None:
+    from hindsight_api.engine.retain.semantic_chunking import (
+        DecisionModelBoundaryScorer,
+        LLMBoundaryScorer,
+        extract_frontmatter_and_blocks,
+        segment_blocks_by_scores,
+    )
+
+    dm_client = _FakeDecisionClient({"b_0": 0.45, "b_1": 0.2})
+    dm_scorer = DecisionModelBoundaryScorer(dm_client)
+    assert dm_scorer._max_window_chars == 24000
+
+    seen_prompts: list[str] = []
+
+    async def _fake_llm(messages: list[dict[str, str]]) -> str:
+        seen_prompts.append(messages[-1]["content"])
+        return '{"split_before": []}'
+
+    llm_scorer = LLMBoundaryScorer(_fake_llm)
+    assert llm_scorer._max_window_chars == 28000
+
+    doc = ("Block zero " * 30).strip() + "\n\n" + ("Block one " * 30).strip() + "\n\n" + "Short tail."
+    _, blocks = extract_frontmatter_and_blocks(doc, separate_frontmatter=False)
+    await dm_scorer.score_boundaries(blocks, max_chunk_chars=3200)
+    assert "3200" in dm_client.calls[0]["state"]
+    assert f"{len(blocks[0].text)} chars" in dm_client.calls[0]["state"]
+
+    await llm_scorer.score_boundaries(blocks, max_chunk_chars=3200)
+    assert "NO MORE THAN 3200 characters" in seen_prompts[0]
+
+    # Soft threshold decay: at cur_len=460 (> 0.55*600=330), effective_threshold (~0.431) <= prob=0.45 triggers split
+    # without hitting overflow (460 + 2 + 130 = 592 <= 600), and b1+b2 (141 >= 120) stays separate.
+    b0 = "X" * 460
+    b1 = "Y" * 130
+    b2 = "Tiny end."
+    _, dec_blocks = extract_frontmatter_and_blocks(f"{b0}\n\n{b1}\n\n{b2}", separate_frontmatter=False)
+    dec_chunks = segment_blocks_by_scores(
+        None, dec_blocks, [0.45, 0.05], min_chars=120, hard_max_chars=600, split_threshold=0.55
+    )
+    assert len(dec_chunks) == 2
+    assert dec_chunks[0].text == b0
+    assert dec_chunks[1].text == f"{b1}\n\n{b2}"
+
+    # Also verify explicit trailing tiny orphan (< min_chars) merges when it fits inside hard_max_chars
+    _, orp_blocks = extract_frontmatter_and_blocks(f"{'A' * 220}\n\n{'B' * 220}\n\nTail.", separate_frontmatter=False)
+    orp_chunks = segment_blocks_by_scores(
+        None, orp_blocks, [0.80, 0.80], min_chars=120, hard_max_chars=600, split_threshold=0.55
+    )
+    assert len(orp_chunks) == 2
+    assert orp_chunks[1].text.endswith("Tail.")
