@@ -1,0 +1,131 @@
+{
+  "benchmark": "v5-hermes-agent-live-http-e2e",
+  "status": "PASSED",
+  "stack": {
+    "client": "hermes-agent MemoryManager + hindsight-integrations/hermes",
+    "server": "hindsight_api.server:app (OpenRouter-only, isolated pg0)",
+    "llm": "openai/gpt-6-luna",
+    "embeddings": "google/gemini-embedding-2 (dimensions=1536)",
+    "decision_model": "typesafe/jev-1.14 (chunking + DecisionModelReranker)",
+    "retain_chunk_strategy": "semantic_decision",
+    "context_compiler_mode": "single_hop",
+    "recall_include_chunks": true
+  },
+  "server_health": {
+    "status": "healthy",
+    "database": "connected",
+    "db_acquire_ms": 1.1,
+    "db_pool_waiting": 0,
+    "db_pool_in_use": 0,
+    "db_pool_max": 100,
+    "db_pool_idle": 5
+  },
+  "postgres_verification": {
+    "embedding_column_type": "vector(1536)",
+    "has_hnsw_index": true,
+    "embedding_indexes_count": 3,
+    "documents": 5,
+    "memory_units": 10,
+    "chunks": 10,
+    "frontmatter_chunk0_isolated": 3,
+    "chunk_chars_min": 98,
+    "chunk_chars_max": 548,
+    "chunks_over_4500": 0
+  },
+  "hermes_client_verification": {
+    "plugin_provider_name": "hindsight",
+    "tool_names": [
+      "hindsight_retain",
+      "hindsight_recall",
+      "hindsight_reflect",
+      "hindsight_search_pages",
+      "hindsight_read_page",
+      "hindsight_list_pages"
+    ],
+    "recall_include_chunks": true,
+    "context_compiler": true,
+    "context_compiler_mode": "single_hop",
+    "retain_docs_count": 4,
+    "retain_elapsed_s": [
+      6.441,
+      3.429,
+      3.675,
+      3.506
+    ],
+    "probe_results": [
+      {
+        "name": "exact_fact_and_table",
+        "elapsed_s": 1.094,
+        "context_chars": 13017,
+        "has_compiled_header": true,
+        "has_supporting_chunks": true,
+        "expected_count": 2,
+        "matched_count": 2,
+        "passed": true
+      },
+      {
+        "name": "frontmatter_status_and_date",
+        "elapsed_s": 0.877,
+        "context_chars": 12613,
+        "has_compiled_header": true,
+        "has_supporting_chunks": true,
+        "expected_count": 2,
+        "matched_count": 2,
+        "passed": true
+      },
+      {
+        "name": "causal_rationale",
+        "elapsed_s": 0.892,
+        "context_chars": 12593,
+        "has_compiled_header": true,
+        "has_supporting_chunks": true,
+        "expected_count": 3,
+        "matched_count": 3,
+        "passed": true
+      },
+      {
+        "name": "multilingual_russian",
+        "elapsed_s": 0.859,
+        "context_chars": 11607,
+        "has_compiled_header": true,
+        "has_supporting_chunks": true,
+        "expected_count": 2,
+        "matched_count": 2,
+        "passed": true
+      }
+    ],
+    "tool_recall_elapsed_s": 2.097,
+    "tool_recall_chars": 7067,
+    "tool_recall_has_chunks": true,
+    "tool_recall_passed": true,
+    "sync_flushed": true,
+    "sync_elapsed_s": 2.11,
+    "sync_roundtrip_passed": true,
+    "sync_followup_chars": 12830,
+    "generated_embedded_env_keys": [
+      "HINDSIGHT_API_DECISION_MODEL_API_KEY",
+      "HINDSIGHT_API_DECISION_MODEL_BASE_URL",
+      "HINDSIGHT_API_DECISION_MODEL_MODEL",
+      "HINDSIGHT_API_DECISION_MODEL_PROVIDER",
+      "HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY",
+      "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL",
+      "HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS",
+      "HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL",
+      "HINDSIGHT_API_EMBEDDINGS_PROVIDER",
+      "HINDSIGHT_API_LLM_API_KEY",
+      "HINDSIGHT_API_LLM_BASE_URL",
+      "HINDSIGHT_API_LLM_MODEL",
+      "HINDSIGHT_API_LLM_PROVIDER",
+      "HINDSIGHT_API_LOG_LEVEL",
+      "HINDSIGHT_API_RECALL_STITCH_ADJACENT_CHUNKS",
+      "HINDSIGHT_API_RERANKER_PROVIDER",
+      "HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS",
+      "HINDSIGHT_API_RETAIN_CHUNK_MIN_CHARS",
+      "HINDSIGHT_API_RETAIN_CHUNK_SEPARATE_FRONTMATTER",
+      "HINDSIGHT_API_RETAIN_CHUNK_SPLIT_THRESHOLD",
+      "HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"
+    ],
+    "client_total_elapsed_s": 26.16,
+    "all_probes_passed": true
+  }
+}
