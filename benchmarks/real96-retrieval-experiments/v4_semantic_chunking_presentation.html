@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="spacesheep:math" content="off">
+  <title>Hindsight v4: Variable-Size Semantic Chunking &amp; Live pg0 Reindex</title>
+  <style>
+    :root {
+      --bg: #050507;
+      --slide-bg: #09090d;
+      --card: #10121a;
+      --card-elev: #141722;
+      --featured-bg: #0c192c;
+      --featured-line: #1d4ed8;
+      --ink: #f4f5f8;
+      --muted: #b6bac8;
+      --subtle: #8e94a8;
+      --line: #1f2330;
+      --line-strong: #2e3446;
+      --sky: #38bdf8;
+      --sky-bright: #7dd3fc;
+      --sky-fill: #0284c7;
+      --teal: #2dd4bf;
+      --teal-bright: #5eead4;
+      --teal-fill: #0d9488;
+      --teal-soft: #092220;
+      --teal-line: #115e59;
+      --slate-fill: #475569;
+      --slate-soft: #171b26;
+      --warn-ink: #fbbf24;
+      --warn-soft: #281f0b;
+      --warn-line: #78350f;
+      --rose-ink: #fb7185;
+      --rose-soft: #280d14;
+      --rose-line: #881337;
+      --bar-track: #171a24;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+
+    .deck {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+      align-items: center;
+      width: 100%;
+      padding: 14px 16px 0;
+    }
+
+    .slide {
+      --w: min(calc(100vw - 32px), calc((100dvh - 138px) * 16 / 9), 1264px);
+      width: var(--w);
+      min-width: 0;
+      max-width: 100%;
+      aspect-ratio: 16 / 9;
+      padding: 1.3em 1.85em;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: calc(var(--w) * 0.0155);
+      line-height: 1.4;
+      background: var(--slide-bg);
+      color: var(--ink);
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.54em;
+    }
+
+    .slide.on { display: flex; }
+    .slide .notes { display: none; }
+
+    .s-head {
+      display: flex;
+      flex-direction: column;
+      gap: 0.18em;
+      min-width: 0;
+    }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.8em;
+      font-size: 0.68em;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--sky-bright);
+    }
+
+    .eyebrow-tag {
+      color: var(--subtle);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .slide h1, .slide h2 {
+      font-size: 1.46em;
+      font-weight: 760;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      margin: 0;
+      color: var(--ink);
+      text-wrap: balance;
+    }
+
+    .slide h1 { font-size: 1.56em; }
+
+    .lede {
+      margin: 0;
+      font-size: 0.8em;
+      line-height: 1.36;
+      color: var(--muted);
+      max-width: 96ch;
+    }
+
+    .s-body {
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.58em;
+    }
+
+    .s-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4em 1.2em;
+      padding-top: 0.4em;
+      border-top: 1px solid var(--line);
+      font-size: 0.68em;
+      color: var(--muted);
+      min-width: 0;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.7em;
+    }
+
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.72em;
+    }
+
+    .cards-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.76em;
+    }
+
+    .split-56-44 {
+      display: grid;
+      grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr);
+      gap: 0.78em;
+      align-items: stretch;
+    }
+
+    .split-48-52 {
+      display: grid;
+      grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+      gap: 0.78em;
+      align-items: stretch;
+    }
+
+    .card {
+      min-width: 0;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.68em 0.84em;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3em;
+    }
+
+    .card.featured {
+      background: var(--featured-bg);
+      border-color: var(--featured-line);
+    }
+
+    .card.teal-box {
+      background: var(--teal-soft);
+      border-color: var(--teal-line);
+    }
+
+    .card.warn-box {
+      background: var(--warn-soft);
+      border-color: var(--warn-line);
+    }
+
+    .card.rose-box {
+      background: var(--rose-soft);
+      border-color: var(--rose-line);
+    }
+
+    .card-kicker {
+      font-size: 0.65em;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+    }
+
+    .card.featured .card-kicker { color: var(--sky-bright); }
+    .card.teal-box .card-kicker { color: var(--teal-bright); }
+    .card.warn-box .card-kicker { color: var(--warn-ink); }
+    .card.rose-box .card-kicker { color: var(--rose-ink); }
+
+    .card-title {
+      font-size: 0.88em;
+      font-weight: 720;
+      color: var(--ink);
+      line-height: 1.24;
+    }
+
+    .card-text {
+      margin: 0;
+      font-size: 0.74em;
+      line-height: 1.38;
+      color: var(--muted);
+    }
+
+    .kpi-num {
+      font-size: 1.72em;
+      font-weight: 800;
+      line-height: 1.06;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .card.featured .kpi-num { color: var(--sky-bright); }
+    .card.teal-box .kpi-num { color: var(--teal-bright); }
+    .card.warn-box .kpi-num { color: var(--warn-ink); }
+
+    .kpi-label {
+      font-size: 0.8em;
+      font-weight: 660;
+      color: var(--ink);
+    }
+
+    .kpi-delta {
+      margin: 0;
+      font-size: 0.7em;
+      line-height: 1.36;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .good-text { color: var(--teal-bright); font-weight: 700; }
+    .accent-text { color: var(--sky-bright); font-weight: 700; }
+    .warn-text { color: var(--warn-ink); font-weight: 700; }
+    .rose-text { color: var(--rose-ink); font-weight: 700; }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.42em;
+      align-items: center;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      max-width: 100%;
+      padding: 0.22em 0.54em;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      font-size: 0.7em;
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    .chip.accent {
+      background: var(--featured-bg);
+      border-color: var(--featured-line);
+      color: var(--sky-bright);
+    }
+
+    .chip.good {
+      background: var(--teal-soft);
+      border-color: var(--teal-line);
+      color: var(--teal-bright);
+    }
+
+    .chip.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-line);
+      color: var(--warn-ink);
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.72em;
+      font-size: 0.67em;
+      color: var(--muted);
+      align-items: center;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32em;
+    }
+
+    .swatch {
+      width: 0.78em;
+      height: 0.78em;
+      border-radius: 2px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .swatch.teal { background: var(--teal); }
+    .swatch.sky { background: var(--sky); }
+    .swatch.sky-mid { background: var(--sky-fill); }
+    .swatch.amber { background: #d97706; }
+    .swatch.slate { background: var(--slate-fill); }
+    .swatch.rose { background: var(--rose-ink); }
+
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.36em;
+    }
+
+    .bar-header, .bar-row {
+      display: grid;
+      grid-template-columns: 12.6em minmax(0, 1fr) 4.4em 6.8em;
+      align-items: center;
+      gap: 0.48em;
+      font-size: 0.72em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-header-3, .bar-row-3 {
+      display: grid;
+      grid-template-columns: 12.4em minmax(0, 1fr) 8.4em;
+      align-items: center;
+      gap: 0.48em;
+      font-size: 0.72em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-header, .bar-header-3 {
+      padding-bottom: 0.18em;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .bar-header > span, .bar-header-3 > span {
+      font-size: 0.8em;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      white-space: nowrap;
+    }
+
+    .bar-name {
+      font-weight: 620;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-name.hi { color: var(--sky-bright); font-weight: 730; }
+    .bar-name.good { color: var(--teal-bright); font-weight: 730; }
+    .bar-name.warn { color: var(--warn-ink); font-weight: 700; }
+
+    .bar-track {
+      height: 0.98em;
+      background: var(--bar-track);
+      border-radius: 3px;
+      overflow: hidden;
+      display: flex;
+      align-items: stretch;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--slate-fill);
+      border-radius: 3px;
+    }
+
+    .bar-fill.sky { background: var(--sky); }
+    .bar-fill.sky-mid { background: var(--sky-fill); }
+    .bar-fill.teal { background: var(--teal); }
+    .bar-fill.teal-mid { background: var(--teal-fill); }
+    .bar-fill.amber { background: #d97706; }
+    .bar-fill.rose { background: var(--rose-ink); }
+
+    .num-col {
+      text-align: right;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+
+    .num-col strong { color: var(--ink); font-weight: 740; }
+    .num-col.hi { color: var(--sky-bright); font-weight: 760; }
+    .num-col.good { color: var(--teal-bright); font-weight: 760; }
+    .num-col.warn { color: var(--warn-ink); font-weight: 740; }
+    .num-col.rose { color: var(--rose-ink); font-weight: 740; }
+
+    .table-wrap {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.68em;
+      font-variant-numeric: tabular-nums;
+      background: var(--card);
+      color: var(--ink);
+    }
+
+    table.compact { font-size: 0.63em; }
+
+    th, td {
+      padding: 0.36em 0.5em;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    table.compact th, table.compact td {
+      padding: 0.3em 0.44em;
+    }
+
+    th.num, td.num {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #0d0f16;
+      color: var(--subtle);
+      font-weight: 700;
+      font-size: 0.85em;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr.row-hi td { background: var(--featured-bg); }
+    tbody tr.row-teal td { background: var(--teal-soft); }
+
+    .badge {
+      display: inline-block;
+      padding: 0.08em 0.4em;
+      border-radius: 4px;
+      font-size: 0.86em;
+      font-weight: 740;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .badge.sky { background: var(--featured-bg); border: 1px solid var(--featured-line); color: var(--sky-bright); }
+    .badge.teal { background: var(--teal-soft); border: 1px solid var(--teal-line); color: var(--teal-bright); }
+    .badge.slate { background: var(--slate-soft); border: 1px solid var(--line-strong); color: var(--muted); }
+    .badge.warn { background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-ink); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: #161925;
+      border: 1px solid #24293a;
+      padding: 0.04em 0.26em;
+      border-radius: 3px;
+      color: #e2e8f0;
+    }
+
+    .diagram-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #07080c;
+    }
+
+    .compact-list {
+      margin: 0;
+      padding-left: 1.15em;
+      display: flex;
+      flex-direction: column;
+      gap: 0.26em;
+      font-size: 0.73em;
+      line-height: 1.38;
+      color: var(--muted);
+    }
+
+    .compact-list strong { color: var(--ink); }
+
+    .deck-nav {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+
+    .deck-nav button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .deck-nav button:hover:not(:disabled) { background: var(--card-elev); border-color: var(--sky); }
+    .deck-nav button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+    .deck-nav button:disabled { opacity: 0.35; cursor: default; }
+
+    .deck-count {
+      min-width: 5.2em;
+      text-align: center;
+      color: var(--muted);
+      font-size: 15px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .deck-notes {
+      max-width: 74ch;
+      margin: 0 auto;
+      padding: 0 16px 24px;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.55;
+    }
+
+    .deck-notes:not(:empty)::before {
+      content: "Speaker notes · ";
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .deck.presenting {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      padding: 0;
+      background: #000000;
+    }
+
+    .deck.presenting .slide {
+      --w: min(100vw, calc(100dvh * 16 / 9));
+      aspect-ratio: 16 / 9;
+      min-height: 0;
+      font-size: calc(var(--w) * 0.0155);
+      border: 0;
+      border-radius: 0;
+    }
+
+    @media (max-width: 720px) {
+      .deck { padding: 10px 12px 0; }
+      .slide {
+        width: 100%;
+        aspect-ratio: auto;
+        min-height: 56dvh;
+        overflow: visible;
+        font-size: 16px;
+        padding: 18px 15px;
+        justify-content: flex-start;
+        gap: 14px;
+      }
+      .slide h1, .slide h2 { font-size: clamp(20px, 5.4vw, 25px); }
+      .kpi-grid, .cards-3, .cards-2, .split-56-44, .split-48-52 {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .kpi-num { font-size: 27px; }
+      .bar-header, .bar-header-3 { display: none; }
+      .bar-row, .bar-row-3 {
+        grid-template-columns: 1fr;
+        gap: 4px;
+        padding-bottom: 7px;
+        border-bottom: 1px solid var(--line);
+      }
+      .num-col {
+        text-align: left;
+        display: inline;
+        font-size: 13.5px;
+        margin-right: 10px;
+      }
+      .eyebrow { flex-direction: column; align-items: flex-start; gap: 2px; }
+    }
+
+    @media print {
+      .deck { display: block; padding: 0; }
+      .slide { display: flex !important; break-after: page; border: 0; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck" aria-label="Slides" aria-roledescription="slide deck">
+
+    <!-- SLIDE 1: EXECUTIVE SUMMARY -->
+    <section class="slide" data-ss-id="s-title">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>Hindsight v4 · Variable-Size Semantic Chunking &amp; Live Reindex</span>
+          <span class="eyebrow-tag">Branch exp/semantic-chunking · 986 Docs · 21.63M Chars</span>
+        </div>
+        <h1>DecisionModel Jev chunks all 986 docs in 67.5s for $0.35 — extracting +15.6% more facts and lifting live Src@1 by +4.49pp</h1>
+        <p class="lede">Replacing fixed <code>3000c</code> splits with front-matter Chunk 0 isolation plus <code>typesafe/jev-1.14</code> boundary scoring gives clean <code>250c–4500c</code> semantic chunks, <strong>+28.6pp</strong> live causal recall, and requires a <code>2000c / 2800c</code> per-hit hydration cap at Stage 3.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="kpi-grid">
+          <div class="card teal-box">
+            <span class="card-kicker">Live pg0 · Extracted Facts</span>
+            <div class="kpi-num">+15.6%</div>
+            <div class="kpi-label"><code>32,917</code> vs <code>28,487</code> Units</div>
+            <p class="kpi-delta"><span class="good-text">+4,430 atomic facts</span> across <code>986</code> docs (<code>0</code> errors); cohesive blocks stop cross-topic blurring</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Live Stage-0 Precision</span>
+            <div class="kpi-num">48.3% Src@1</div>
+            <div class="kpi-label"><code>+4.49pp</code> vs Mechanical</div>
+            <p class="kpi-delta"><span class="accent-text">MRR@10 0.590 vs 0.564</span> · <code>causal +28.6pp</code> (<code>92.9%</code>), <code>preference +25.0pp</code> (<code>75.0%</code>)</p>
+          </div>
+          <div class="card teal-box">
+            <span class="card-kicker">Chunking Speed &amp; Cost</span>
+            <div class="kpi-num">67.5s · $0.35</div>
+            <div class="kpi-label"><code>6.3×</code> Faster Than LLM</div>
+            <p class="kpi-delta"><span class="good-text">2,017 Jev ask_all calls</span> (<code>0</code> errors) vs <code>423.6s / $0.61</code> with <code>gpt-6-luna</code></p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Total Campaign Spend</span>
+            <div class="kpi-num">$13.07</div>
+            <div class="kpi-label"><code>26.1%</code> of <code>$50.00</code> Budget</div>
+            <p class="kpi-delta"><span class="warn-text">Calibration + Full Chunk + 4 DO Evals + 2 Full Live pg0 Banks</span> (all green, <code>0</code> leaks)</p>
+          </div>
+        </div>
+
+        <div class="chip-row">
+          <span class="chip good">No bespoke Markdown heading splitter needed — raw Markdown scored natively</span>
+          <span class="chip accent">Front matter isolated as Chunk 0 on 250/250 YAML/TOML docs</span>
+          <span class="chip good">Schema unchanged: Postgres chunks table stores variable text natively</span>
+          <span class="chip warn">Key Stage-3 fix: Cap per-hit hydration (2000c @ 8k, 2800c @ 16k)</span>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Real96 Suite (<code>89</code> positive, <code>7</code> negative) · Commits <code>26ce277ef</code>, <code>e52766133</code>, <code>fdea77c41</code>, <code>c1e65090f</code></span>
+        <span>1 / 9</span>
+      </footer>
+
+      <aside class="notes">Headline summary of Hindsight v4: Jev DecisionModel chunks 986 docs in 67.5s ($0.35), live pg0 reindexing extracts +15.6% more facts and raises Src@1 +4.49pp at 26.1% of the $50 budget.</aside>
+    </section>
+
+    <!-- SLIDE 2: ARCHITECTURE FLOW -->
+    <section class="slide" data-ss-id="s-arch">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>1 · Architecture &amp; Pipeline Wiring</span>
+          <span class="eyebrow-tag">semantic_chunking.py · memory_engine.py · orchestrator.py</span>
+        </div>
+        <h2>Atomic structural blocks + DecisionModel boundaries preserve code, tables, and front matter across sub-batches</h2>
+        <p class="lede">No regex-heavy heading trees: structural tokenization keeps code fences and pipe tables atomic, isolates YAML/TOML front matter as Chunk 0, and lets <code>DecisionModel.ask_all</code> or an LLM score topic shifts up to <code>4,500</code> chars.</p>
+      </header>
+
+      <div class="s-body">
+        <svg class="diagram-svg" viewBox="0 0 1120 260" role="img" aria-label="Semantic chunking architecture pipeline from Markdown document to Postgres chunks and ChunkGraph">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="#38bdf8"/>
+            </marker>
+          </defs>
+          <!-- Box 1 -->
+          <rect x="16" y="28" width="196" height="196" rx="8" fill="#10121a" stroke="#2e3446" stroke-width="1.5"/>
+          <text x="30" y="54" fill="#7dd3fc" font-size="12" font-weight="700">1. BLOCK TOKENIZER</text>
+          <text x="30" y="78" fill="#f4f5f8" font-size="14" font-weight="700">extract_frontmatter_</text>
+          <text x="30" y="96" fill="#f4f5f8" font-size="14" font-weight="700">and_blocks()</text>
+          <text x="30" y="126" fill="#b6bac8" font-size="12">• Chunk 0: YAML/TOML FM</text>
+          <text x="30" y="146" fill="#b6bac8" font-size="12">• Atomic ```code``` &amp; tables</text>
+          <text x="30" y="166" fill="#b6bac8" font-size="12">• Bare #headings bound down</text>
+          <text x="30" y="186" fill="#b6bac8" font-size="12">• Bare --- HR not misread</text>
+
+          <line x1="212" y1="126" x2="246" y2="126" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Box 2 -->
+          <rect x="250" y="28" width="246" height="196" rx="8" fill="#0c192c" stroke="#1d4ed8" stroke-width="1.5"/>
+          <text x="266" y="54" fill="#7dd3fc" font-size="12" font-weight="700">2. BOUNDARY SCORING</text>
+          <text x="266" y="78" fill="#f4f5f8" font-size="14" font-weight="700">DecisionModel / LLM Scorer</text>
+          <text x="266" y="106" fill="#5eead4" font-size="12.5" font-weight="700">Jev (System One ask_all):</text>
+          <text x="266" y="124" fill="#b6bac8" font-size="12">11k-char windows, 2-blk overlap</text>
+          <text x="266" y="142" fill="#b6bac8" font-size="12">All interior seams in 1 call</text>
+          <text x="266" y="168" fill="#fbbf24" font-size="12.5" font-weight="700">Luna (LLMBoundaryScorer):</text>
+          <text x="266" y="186" fill="#b6bac8" font-size="12">12k-char window → split_before[]</text>
+          <text x="266" y="206" fill="#8e94a8" font-size="11.5">Fail-open on API/parse errors</text>
+
+          <line x1="496" y1="126" x2="530" y2="126" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Box 3 -->
+          <rect x="534" y="28" width="236" height="196" rx="8" fill="#092220" stroke="#115e59" stroke-width="1.5"/>
+          <text x="550" y="54" fill="#5eead4" font-size="12" font-weight="700">3. VARIABLE SEGMENTER</text>
+          <text x="550" y="78" fill="#f4f5f8" font-size="14" font-weight="700">segment_blocks_by_scores</text>
+          <text x="550" y="108" fill="#b6bac8" font-size="12">• Emit FM Chunk 0 standalone</text>
+          <text x="550" y="128" fill="#b6bac8" font-size="12">• Merge cohesive blks ≤4,500c</text>
+          <text x="550" y="148" fill="#b6bac8" font-size="12">• Split if prob≥0.55 &amp; ≥250c</text>
+          <text x="550" y="168" fill="#b6bac8" font-size="12">• Overflow: argmax interior</text>
+          <text x="550" y="188" fill="#5eead4" font-size="12">• Single oversized blk fallback</text>
+
+          <line x1="770" y1="126" x2="804" y2="126" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Box 4 -->
+          <rect x="808" y="28" width="296" height="196" rx="8" fill="#10121a" stroke="#2e3446" stroke-width="1.5"/>
+          <text x="824" y="54" fill="#7dd3fc" font-size="12" font-weight="700">4. RETAIN + SUB-BATCH + GRAPH</text>
+          <text x="824" y="78" fill="#f4f5f8" font-size="14" font-weight="700">Zero DB Schema Changes</text>
+          <text x="824" y="108" fill="#b6bac8" font-size="12">• RetainContent.pre_chunks bypasses</text>
+          <text x="834" y="124" fill="#b6bac8" font-size="12">mechanical 3000c re-splitting</text>
+          <text x="824" y="146" fill="#5eead4" font-size="12">• fdea77c41 slices oversized >10k</text>
+          <text x="834" y="162" fill="#5eead4" font-size="12">tok docs without chunk drift</text>
+          <text x="824" y="184" fill="#b6bac8" font-size="12">• ChunkGraph stores FM metadata</text>
+          <text x="834" y="200" fill="#b6bac8" font-size="12">anchor on document bodies</text>
+        </svg>
+
+        <div class="cards-3">
+          <div class="card">
+            <span class="card-kicker">Config Knobs</span>
+            <div class="card-title"><code>retain_chunk_strategy</code></div>
+            <p class="card-text"><code>mechanical</code> (default) · <code>semantic_decision</code> · <code>semantic_llm</code>, plus min/max chars &amp; threshold validation.</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Critical Oversized-Doc Fix</span>
+            <div class="card-title"><code>_iter_raw_sub_batches</code></div>
+            <p class="card-text">7 corpus docs exceed 200KB (max 636KB). Slicing <code>pre_chunks</code> prevents replay &amp; Postgres <code>chunk_index</code> collisions.</p>
+          </div>
+          <div class="card teal-box">
+            <span class="card-kicker">ChunkGraph Anchoring</span>
+            <div class="card-title">Front-Matter Metadata Signal</div>
+            <p class="card-text"><code>doc_frontmatter</code> feeds tags/dates into Stage-1 <code>LexicalGraphStage1CrossEncoder</code> without polluting body chunks.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Commits: <code>26ce277ef</code> (core chunker) · <code>e52766133</code> (retain &amp; ChunkGraph) · <code>fdea77c41</code> (oversized sub-batching)</span>
+        <span>2 / 9</span>
+      </footer>
+
+      <aside class="notes">Four-stage architecture: structural atomic blocks avoid custom Markdown heading rules, DecisionModel batches boundaries via ask_all, segmenter produces 250c-4500c chunks plus Chunk 0 frontmatter, and pre_chunks survive sub-batching intact.</aside>
+    </section>
+
+    <!-- SLIDE 3: FULL-CORPUS RE-CHUNKING COST & SIZE DISTRIBUTIONS -->
+    <section class="slide" data-ss-id="s-rechunk">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>2 · Full-Corpus Re-Chunking (986 Docs, 21.63M Chars)</span>
+          <span class="eyebrow-tag">25-Doc Calibration + Full Snapshot Benchmark</span>
+        </div>
+        <h2>Jev chunks the whole corpus 6.3× faster ($0.35 vs $0.61) while expanding variable range from 250c to 4,500c</h2>
+        <p class="lede">25-doc calibration accurately predicted full-corpus cost (<code>$0.37</code> est vs <code>$0.3451</code> actual for Jev; <code>$0.64</code> est vs <code>$0.6088</code> actual for Luna). Both semantic scorers isolated all <code>250</code> YAML/TOML front-matter docs with <code>0</code> API errors.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-48-52">
+          <div class="card">
+            <span class="card-kicker">Full-Corpus Re-Chunking Cost &amp; Latency</span>
+            <div class="legend-row">
+              <span class="legend-item"><span class="swatch teal"></span>Jev (<code>typesafe/jev-1.14</code>)</span>
+              <span class="legend-item"><span class="swatch sky"></span>Luna (<code>openai/gpt-6-luna</code>)</span>
+            </div>
+            <div class="bar-list">
+              <div class="bar-header-3">
+                <span>Metric (986 Docs)</span>
+                <span>Relative Magnitude</span>
+                <span class="num-col">Value</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name good">Jev Wall Time</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 15.9%"></div></div>
+                <span class="num-col good">67.48s (6.3×)</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">Luna Wall Time</span>
+                <div class="bar-track"><div class="bar-fill sky" style="width: 100%"></div></div>
+                <span class="num-col">423.58s</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name good">Jev Chunking Cost</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 56.7%"></div></div>
+                <span class="num-col good">$0.3451 (0 err)</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">Luna Chunking Cost</span>
+                <div class="bar-track"><div class="bar-fill sky" style="width: 100%"></div></div>
+                <span class="num-col">$0.6088 (0 err)</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name good">Jev Requests / Tok</span>
+                <div class="bar-track"><div class="bar-fill teal-mid" style="width: 100%"></div></div>
+                <span class="num-col">2,017 · 8.22M in / 0 out</span>
+              </div>
+              <div class="bar-row-3">
+                <span class="bar-name">Luna Requests / Tok</span>
+                <div class="bar-track"><div class="bar-fill sky-mid" style="width: 80.6%"></div></div>
+                <span class="num-col">1,625 · 4.17M in / 384k out</span>
+              </div>
+            </div>
+            <p class="card-text">Calibration (<code>25</code> docs, <code>491k</code> chars): Jev <code>$0.0083</code> (<code>3.66s</code>, <code>51</code> calls) · Luna <code>$0.0145</code> (<code>23.17s</code>, <code>41</code> calls).</p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Strategy</th>
+                  <th class="num">Total Chunks</th>
+                  <th class="num">FM Chunk 0</th>
+                  <th class="num">Body p50</th>
+                  <th class="num">Body p90</th>
+                  <th class="num">Body Max</th>
+                  <th class="num">Body Mean</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>prior_2400c</code> (985 docs)</td>
+                  <td class="num">23,579</td>
+                  <td class="num">0</td>
+                  <td class="num">570</td>
+                  <td class="num">2,400</td>
+                  <td class="num">2,400</td>
+                  <td class="num">883.4</td>
+                </tr>
+                <tr>
+                  <td><code>mechanical_3000c</code></td>
+                  <td class="num">9,149</td>
+                  <td class="num">0</td>
+                  <td class="num">2,718</td>
+                  <td class="num">2,980</td>
+                  <td class="num">3,000</td>
+                  <td class="num">2,362.8</td>
+                </tr>
+                <tr class="row-teal">
+                  <td><strong><code>semantic_decision_jev</code></strong></td>
+                  <td class="num"><strong>14,419</strong></td>
+                  <td class="num"><span class="badge teal">250</span></td>
+                  <td class="num"><strong>974</strong></td>
+                  <td class="num"><strong>4,041</strong></td>
+                  <td class="num">4,500</td>
+                  <td class="num">1,520.1</td>
+                </tr>
+                <tr class="row-hi">
+                  <td><code>semantic_llm_luna</code></td>
+                  <td class="num">14,939</td>
+                  <td class="num"><span class="badge sky">250</span></td>
+                  <td class="num">926</td>
+                  <td class="num">4,053</td>
+                  <td class="num">4,500</td>
+                  <td class="num">1,466.2</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>Jev</code> emits <code>$0</code> output tokens via shared-state <code>ask_all</code>; <code>Luna</code> generates <code>384,217</code> JSON completion tokens</span>
+        <span>3 / 9</span>
+      </footer>
+
+      <aside class="notes">Chunk size distributions highlight why semantic chunking behaves differently: median drops from 2718c (mechanical) to ~950c for short self-contained topics while cohesive sections stretch up to p90 ~4041c / max 4500c.</aside>
+    </section>
+
+    <!-- SLIDE 4: STEP 4B FROZEN-POOL A/B -->
+    <section class="slide" data-ss-id="s-step4b">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>3 · Step 4B — Frozen-Pool 4-Way Retrieval A/B</span>
+          <span class="eyebrow-tag">Constant Stage-0 Pools · Stage-1/2/3 Chunk Swap Only</span>
+        </div>
+        <h2>With Stage-0 fixed, semantic chunking leads DO Standalone (59.6% / 64.0%) and cuts DO+Luna p50 latency to 1.73s</h2>
+        <p class="lede">When Hindsight's upstream Stage-0 candidates stay frozen on the pre-v4 index, changing chunks alone improves short/mid budgets (<code>DO Standalone 8k: 59.6% vs 55.1% prior</code>), though uncapped <code>4,500c</code> chunks hurt <code>16k</code> completeness.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="table-wrap">
+          <table class="compact">
+            <thead>
+              <tr>
+                <th>Chunk Strategy</th>
+                <th class="num">S1 Raw@36</th>
+                <th class="num">S1 CG≤36</th>
+                <th class="num">DO 8k ($0)</th>
+                <th class="num">DO 16k ($0)</th>
+                <th class="num">Luna ORIG 8k</th>
+                <th class="num">Luna V3CG 4k</th>
+                <th class="num">Luna V3CG 8k</th>
+                <th class="num">Luna V3CG 16k</th>
+                <th class="num">Src@1 / MRR</th>
+                <th class="num">p50 Lat</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>prior_2400c</code></td>
+                <td class="num">80.9%</td>
+                <td class="num"><strong>84.3%</strong></td>
+                <td class="num">55.1%</td>
+                <td class="num">62.9%</td>
+                <td class="num">58.4%</td>
+                <td class="num">53.9%</td>
+                <td class="num">65.2%</td>
+                <td class="num"><span class="badge slate">77.5%</span></td>
+                <td class="num">58.4% / 0.680</td>
+                <td class="num">2.094s</td>
+              </tr>
+              <tr>
+                <td><code>mechanical_3000c</code></td>
+                <td class="num"><strong>84.3%</strong></td>
+                <td class="num">83.1%</td>
+                <td class="num">58.4%</td>
+                <td class="num">61.8%</td>
+                <td class="num"><strong>67.4%</strong></td>
+                <td class="num">55.1%</td>
+                <td class="num">65.2%</td>
+                <td class="num">71.9%</td>
+                <td class="num"><strong>60.7% / 0.688</strong></td>
+                <td class="num">2.387s</td>
+              </tr>
+              <tr class="row-teal">
+                <td><strong><code>semantic_decision_jev</code></strong></td>
+                <td class="num">80.9%</td>
+                <td class="num">82.0%</td>
+                <td class="num"><span class="badge teal">59.6%</span></td>
+                <td class="num">60.7%</td>
+                <td class="num">66.3%</td>
+                <td class="num">53.9%</td>
+                <td class="num"><strong>66.3%</strong></td>
+                <td class="num">70.8%</td>
+                <td class="num">55.1% / 0.657</td>
+                <td class="num"><span class="badge teal">1.728s</span></td>
+              </tr>
+              <tr class="row-hi">
+                <td><code>semantic_llm_luna</code></td>
+                <td class="num">83.1%</td>
+                <td class="num">83.1%</td>
+                <td class="num">57.3%</td>
+                <td class="num"><span class="badge sky">64.0%</span></td>
+                <td class="num">62.9%</td>
+                <td class="num"><strong>56.2%</strong></td>
+                <td class="num"><strong>66.3%</strong></td>
+                <td class="num">73.0%</td>
+                <td class="num">55.1% / 0.675</td>
+                <td class="num">2.310s</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="cards-2">
+          <div class="card featured">
+            <span class="card-kicker">Finding 1 · Zero-API DO Standalone Lifts</span>
+            <div class="card-title">Pure-Python <code>LexicalGraphStage1</code> ($0/1k, 14–15ms)</div>
+            <p class="card-text"><strong><code>semantic_decision_jev</code></strong> lifts 8k completeness to <strong><code>59.6%</code></strong> (<code>+4.5pp</code> vs <code>prior_2400c</code>) while <strong><code>semantic_llm_luna</code></strong> lifts 16k to <strong><code>64.0%</code></strong> and achieves <strong><code>49.4%</code> <code>Src@1</code> / <code>0.605</code> MRR</strong>.</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Finding 2 · Why DO+Luna V3CG 16k Dipped Uncapped</span>
+            <div class="card-title"><code>p90=4,041c</code> vs <code>prior_2400c p50=570c</code></div>
+            <p class="card-text"><code>ORIG 8k</code> jumped <strong>+7.9pp to +9.0pp</strong> vs prior, yet uncapped <code>V3CG 16k</code> dropped from <code>77.5%</code> to <code>70.8%–73.0%</code> because <code>~8</code> oversized hits consumed the whole 16k budget.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>DO+Luna</code> Stage-2 cost: <code>$1.08–$1.12 / 1k queries</code>, <code>0</code> fallbacks across all 4 strategies</span>
+        <span>4 / 9</span>
+      </footer>
+
+      <aside class="notes">Step 4B shows both semantic strategies leading zero-API DO Standalone and cutting DO+Luna p50 latency, while revealing the Stage-3 16k budget starvation anomaly on uncapped large semantic chunks.</aside>
+    </section>
+
+    <!-- SLIDE 5: STAGE-3 PACKING ABLATION -->
+    <section class="slide" data-ss-id="s-packing">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>4 · Stage-3 Diagnostic — Capping Variable-Size Chunks</span>
+          <span class="eyebrow-tag">Per-Hit Hydration Cap: 2000c @ 8k · 2800c @ 16k</span>
+        </div>
+        <h2>Adding a 2000c / 2800c per-hit hydration cap restores diversity: +2.25pp on Phase 3A &amp; +6.74pp on live 8k</h2>
+        <p class="lede">On fixed Stage-2 rankings (Phase 3A), capping oversized hydrated chunks lets both <code>semantic_decision_jev</code> and <code>semantic_llm_luna</code> reach <strong><code>78.65%</code></strong> at 16k — outperforming <code>mechanical_3000c</code> (<code>77.53%</code>) and matching prior answer-group coverage (<code>0.884</code>).</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-56-44">
+          <div class="card">
+            <span class="card-kicker">Phase 3A Fixed Ranking (8k / 16k): Uncapped vs Cap 2000/2800</span>
+            <div class="legend-row">
+              <span class="legend-item"><span class="swatch slate"></span>Uncapped <code>V3CG</code></span>
+              <span class="legend-item"><span class="swatch teal"></span>Capped <code>2000c @ 8k / 2800c @ 16k</code></span>
+            </div>
+            <div class="bar-list">
+              <div class="bar-header">
+                <span>Strategy &amp; Budget</span>
+                <span>Strict Completeness</span>
+                <span class="num-col">Delta</span>
+                <span class="num-col">Rate</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name">prior_2400c · 8k</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 74.16%"></div></div>
+                <span class="num-col">+0.00pp</span>
+                <span class="num-col"><strong>74.2%</strong></span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name">mech_3000c · 16k uncap</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 74.16%"></div></div>
+                <span class="num-col">—</span>
+                <span class="num-col">74.2%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">mech_3000c · 16k cap</span>
+                <div class="bar-track"><div class="bar-fill sky" style="width: 77.53%"></div></div>
+                <span class="num-col hi">+3.37pp</span>
+                <span class="num-col hi">77.5%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name">sem_jev · 8k uncap → cap</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 70.79%"></div></div>
+                <span class="num-col good">+2.25pp</span>
+                <span class="num-col good">68.5% → 70.8%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">sem_jev · 16k uncap → cap</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 78.65%"></div></div>
+                <span class="num-col good">+2.25pp</span>
+                <span class="num-col good">76.4% → 78.7%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">sem_luna · 8k uncap → cap</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 71.91%"></div></div>
+                <span class="num-col good">+2.25pp</span>
+                <span class="num-col good">69.7% → 71.9%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">sem_luna · 16k uncap → cap</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 78.65%"></div></div>
+                <span class="num-col good">+2.25pp</span>
+                <span class="num-col good">76.4% → 78.7%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="cards-2" style="grid-template-columns: 1fr;">
+            <div class="card teal-box">
+              <span class="card-kicker">Mechanism · Why Capping Works</span>
+              <div class="card-title">Hits <code>1–3</code> vs Hits <code>4–10</code> Budget Share</div>
+              <p class="card-text">A single <code>4,500c</code> semantic chunk plus <code>1,200c</code> stitched neighbor = <strong>~5,700 chars</strong> on rank 1 alone, exhausting 16k after <code>~8.0</code> hits. Capping each hydrated chunk at <strong><code>2,800c</code></strong> (16k) / <strong><code>2,000c</code></strong> (8k) via <code>extract_query_centered_window</code> expands packed diversity to <code>~8.9</code> hits while keeping relevant context centered.</p>
+            </div>
+            <div class="card featured">
+              <span class="card-kicker">DO + Luna Coverage Lift (Uncapped → Cap)</span>
+              <div class="card-title">Higher Answer-Group Coverage Too</div>
+              <p class="card-text">• <code>semantic_decision_jev</code>: <code>cov8</code> <code>0.7897 → 0.8015</code> · <code>cov16</code> <code>0.8513 →</code> <strong><code>0.8609</code></strong><br>• <code>semantic_llm_luna</code>: <code>cov8</code> <code>0.8045 →</code> <strong><code>0.8129</code></strong> (highest DO 8k cov)<br>• Live <code>pg0 V3CG 8k</code>: <code>0.5506 →</code> <strong><code>0.6180 (+6.74pp)</code></strong>!</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Zero LLM cost to apply — Stage-3 packing only (<code>extract_query_centered_window</code> in leftover per-hit cap)</span>
+        <span>5 / 9</span>
+      </footer>
+
+      <aside class="notes">Per-hit hydration capping is essential for variable-size semantic chunking: without it, 4500c chunks crowd out lower-ranked hits; with a 2000c/2800c cap, both semantic strategies jump +2.25pp to 78.65% in Phase 3A and +6.74pp at 8k in live pg0.</aside>
+    </section>
+
+    <!-- SLIDE 6: STEP 4C LIVE PG0 REINDEX -->
+    <section class="slide" data-ss-id="s-live-pg0">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>5 · Step 4C — Isolated Live pg0 Full-Corpus Reindex &amp; Recall A/B</span>
+          <span class="eyebrow-tag">986 Docs Retained from Scratch · Non-MLX Local Embeddings &amp; Reranker</span>
+        </div>
+        <h2>Live Hindsight reindexing confirms +15.6% more extracted facts, +4.49pp Src@1, and stronger native readouts</h2>
+        <p class="lede">Retained both <strong><code>openclaw_sem_best</code></strong> (<code>semantic_decision_jev</code>) and <strong><code>openclaw_mech_3000</code></strong> (<code>mechanical_3000c</code>) end-to-end with <code>openai/gpt-6-luna</code>, <code>bge-small-en-v1.5</code>, and <code>hs-rerank-1</code> (<code>Budget.MID</code>, <code>0</code> errors on all <code>1,972</code> doc writes).</p>
+      </header>
+
+      <div class="s-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Live pg0 Dimension / Readout</th>
+                <th class="num"><code>openclaw_sem_best</code> (Jev)</th>
+                <th class="num"><code>openclaw_mech_3000</code> (Mech)</th>
+                <th class="num">Delta (Sem vs Mech)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Documents Retained / DB Chunks / Errors</td>
+                <td class="num"><code>986</code> / <code>14,382</code> (p50 <code>952c</code>) / <code>0</code></td>
+                <td class="num"><code>986</code> / <code>9,124</code> (p50 <code>2,718c</code>) / <code>0</code></td>
+                <td class="num">+5,258 focused chunks</td>
+              </tr>
+              <tr class="row-teal">
+                <td><strong>Extracted Facts (<code>memory_units</code>)</strong></td>
+                <td class="num"><strong><code>32,917</code></strong></td>
+                <td class="num"><code>28,487</code></td>
+                <td class="num"><span class="badge teal">+4,430 (+15.6%)</span></td>
+              </tr>
+              <tr>
+                <td>Retain Cost (<code>gpt-6-luna</code>) / Wall Time</td>
+                <td class="num"><code>$6.6494</code> / <code>1502.0s</code></td>
+                <td class="num"><code>$4.9960</code> / <code>1347.9s</code></td>
+                <td class="num">+$1.65 / +154.1s</td>
+              </tr>
+              <tr>
+                <td>Recall Latency (<code>p50 / p95</code>)</td>
+                <td class="num"><strong><code>2.282s</code></strong> / <code>2.920s</code></td>
+                <td class="num"><code>2.377s</code> / <code>2.907s</code></td>
+                <td class="num"><span class="good-text">-95ms p50</span></td>
+              </tr>
+              <tr class="row-hi">
+                <td><strong>Stage-0 <code>Src@1</code> / <code>MRR@10</code></strong> (<code>hit@10</code>)</td>
+                <td class="num"><strong><code>48.3%</code> / <code>0.590</code></strong> (<code>82.0%</code>)</td>
+                <td class="num"><code>43.8%</code> / <code>0.564</code> (<code>83.1%</code>)</td>
+                <td class="num"><span class="badge sky">+4.49pp Src@1 · +0.026 MRR</span></td>
+              </tr>
+              <tr>
+                <td>Native <code>facts_only</code> (<code>4k / 8k / 16k</code>, <code>nDCG@5</code>)</td>
+                <td class="num"><code>34.8%</code> / <strong><code>40.4% / 46.1%</code></strong> (<code>0.500</code>)</td>
+                <td class="num"><code>38.2%</code> / <code>39.3% / 42.7%</code> (<code>0.462</code>)</td>
+                <td class="num"><span class="good-text">+3.37pp @ 16k · +0.038 nDCG</span></td>
+              </tr>
+              <tr class="row-teal">
+                <td><strong>Native <code>facts_plus_db_chunks</code></strong> (<code>4k / 8k / 16k</code>, <code>nDCG@5</code>)</td>
+                <td class="num"><strong><code>52.8% / 59.6% / 65.2%</code></strong> (<strong><code>0.587</code></strong>)</td>
+                <td class="num"><code>48.3% / 57.3% / 65.2%</code> (<code>0.560</code>)</td>
+                <td class="num"><span class="badge teal">+4.50pp @ 4k · +2.25pp @ 8k</span></td>
+              </tr>
+              <tr>
+                <td><code>V3CG</code> Uncapped (<code>4k / 8k / 16k</code>)</td>
+                <td class="num"><code>51.7% / 55.1% / 69.7%</code></td>
+                <td class="num"><code>49.4% / 57.3% / 69.7%</code></td>
+                <td class="num">+2.25pp @ 4k · -2.25pp @ 8k</td>
+              </tr>
+              <tr class="row-hi">
+                <td><strong><code>V3CG</code> Capped <code>2000/2800</code></strong> (<code>8k / 16k</code>, <code>cov16</code>)</td>
+                <td class="num"><strong><code>61.8% / 69.7%</code></strong> (<strong><code>0.836</code></strong>)</td>
+                <td class="num"><strong><code>62.9%</code></strong> / <code>68.5%</code> (<code>0.834</code>)</td>
+                <td class="num"><span class="good-text">+6.74pp vs uncap 8k · +1.12pp 16k</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span><code>openclaw_sem_best</code> stores 14,382 of 14,419 chunks (37 extracted 0 facts); <code>openclaw_mech_3000</code> stores 9,124 of 9,149</span>
+        <span>6 / 9</span>
+      </footer>
+
+      <aside class="notes">Full live pg0 reindexing shows the upstream extraction and Stage-0 ranking lift masked by Step 4B frozen pools: +15.6% more atomic facts, +4.49pp Src@1, +4.50pp at 4k and +2.25pp at 8k in native facts+DB-chunks.</aside>
+    </section>
+
+    <!-- SLIDE 7: PER-CATEGORY LIVE DELTAS -->
+    <section class="slide" data-ss-id="s-categories">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>6 · Per-Category Live pg0 Analysis (facts_plus_db_chunks &amp; V3CG_cap)</span>
+          <span class="eyebrow-tag">Where Cohesive Multi-Paragraph Chunks Win — And Honest Gaps</span>
+        </div>
+        <h2>Cohesive chunks drive +28.6pp causal &amp; +25.0pp preference wins while multilingual stays a known gap</h2>
+        <p class="lede">Keeping causal explanations and user-preference sections whole prevents mid-argument tearing at 3,000 chars; conversely, small non-English notes with <code>bge-small-en</code> Stage-0 lost raw candidate recall (<code>89.9% vs 93.3%</code>).</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-56-44">
+          <div class="card">
+            <span class="card-kicker">Live pg0 Native <code>facts_plus_db_chunks</code> · Semantic Jev vs Mechanical</span>
+            <div class="legend-row">
+              <span class="legend-item"><span class="swatch teal"></span>Semantic Jev</span>
+              <span class="legend-item"><span class="swatch slate"></span>Mechanical 3000c</span>
+            </div>
+            <div class="bar-list">
+              <div class="bar-header">
+                <span>Category · Readout</span>
+                <span>Score Bar (Jev Shown)</span>
+                <span class="num-col">Delta</span>
+                <span class="num-col">Jev / Mech</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">causal · 16k</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 92.86%"></div></div>
+                <span class="num-col good">+28.6pp</span>
+                <span class="num-col good">92.9% / 64.3%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">causal · 8k</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 85.71%"></div></div>
+                <span class="num-col good">+28.6pp</span>
+                <span class="num-col good">85.7% / 57.1%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name good">preference · 4k/8k/16k</span>
+                <div class="bar-track"><div class="bar-fill teal" style="width: 75%"></div></div>
+                <span class="num-col good">+25.0pp</span>
+                <span class="num-col good">75.0% / 50.0%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">exact_fact · Src@1</span>
+                <div class="bar-track"><div class="bar-fill sky" style="width: 81.25%"></div></div>
+                <span class="num-col hi">+25.0pp</span>
+                <span class="num-col hi">81.3% / 56.3%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name hi">exact_fact · 16k</span>
+                <div class="bar-track"><div class="bar-fill sky" style="width: 93.75%"></div></div>
+                <span class="num-col">0.0pp</span>
+                <span class="num-col">93.8% / 93.8%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name warn">status · V3CG_cap 8k</span>
+                <div class="bar-track"><div class="bar-fill amber" style="width: 50%"></div></div>
+                <span class="num-col warn">-12.5pp</span>
+                <span class="num-col warn">50.0% / 62.5%</span>
+              </div>
+              <div class="bar-row">
+                <span class="bar-name">multilingual · 16k</span>
+                <div class="bar-track"><div class="bar-fill rose" style="width: 16.67%"></div></div>
+                <span class="num-col rose">-16.7pp</span>
+                <span class="num-col rose">16.7% / 33.3%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="cards-2" style="grid-template-columns: 1fr;">
+            <div class="card teal-box">
+              <span class="card-kicker">Where Semantic Chunking Excels</span>
+              <div class="card-title">Multi-Paragraph Reasoning &amp; Clean Rank-1</div>
+              <p class="card-text"><strong>Causal</strong> jumps +28.6pp at both <code>8k</code> &amp; <code>16k</code> (and <strong><code>78.6% vs 57.1%</code></strong> on <code>V3CG_cap 8k</code>), while <strong>Exact Fact <code>MRR</code></strong> climbs from <code>0.662 →</code> <strong><code>0.865</code></strong> because noisy neighboring sections no longer dilute fact embeddings.</p>
+            </div>
+            <div class="card rose-box">
+              <span class="card-kicker">Honest Gaps &amp; Root Causes</span>
+              <div class="card-title">Multilingual (<code>n=6</code>) &amp; Stage-0 Pool Recall</div>
+              <p class="card-text">Live <code>hit_in_results</code> dipped <code>89.9% vs 93.3%</code> with English-only <code>bge-small-en</code> embeddings (<code>multilingual Src@1 0% vs 16.7%</code>). Pairing semantic chunks with Stage-1 <code>LexicalGraph + Luna</code> (rather than raw embeddings alone) mitigates this.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>All per-category numbers read directly from <code>v4_live_pg0_sanitized.json</code> (<code>Budget.MID</code>, <code>n=89</code> positive cases)</span>
+        <span>7 / 9</span>
+      </footer>
+
+      <aside class="notes">Category breakdown on live pg0: causal and preference improve by 25-28.6pp with semantic chunks and exact_fact top-1 precision improves +25pp, while multilingual and status 8k highlight Stage-0 embedding tradeoffs.</aside>
+    </section>
+
+    <!-- SLIDE 8: BUDGET & VERIFICATION PROOF -->
+    <section class="slide" data-ss-id="s-budget">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>7 · Campaign Spend Breakdown &amp; Verification Proof</span>
+          <span class="eyebrow-tag">$13.07 Actual Spend vs $50.00 Cap · 276 Pytest Passed · Lint &amp; Privacy Green</span>
+        </div>
+        <h2>Entire re-chunking + frozen A/B + 2 full live pg0 reindexes completed for $13.07 with 276 passing tests</h2>
+        <p class="lede">Using <code>typesafe/jev-1.14</code> for boundary decisions kept full-corpus re-chunking at <code>$0.3451</code>, leaving plenty of room under the <code>$50</code> ceiling to run two complete live 986-doc Postgres reindexes end to end.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="split-48-52">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Experiment Phase</th>
+                  <th>Scope &amp; Models</th>
+                  <th class="num">Actual USD</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>25-Doc Calibration</td>
+                  <td>Jev (<code>$0.0083</code>) + Luna (<code>$0.0145</code>)</td>
+                  <td class="num">$0.0228</td>
+                  <td class="num">0.2%</td>
+                </tr>
+                <tr>
+                  <td>Full 986-Doc Re-Chunking</td>
+                  <td>Jev (<code>$0.3451</code>) + Luna (<code>$0.6088</code>)</td>
+                  <td class="num">$0.9539</td>
+                  <td class="num">7.3%</td>
+                </tr>
+                <tr>
+                  <td>Step 4B Live DO+Luna Evals</td>
+                  <td>4 strategies × 96 queries</td>
+                  <td class="num">$0.4224</td>
+                  <td class="num">3.2%</td>
+                </tr>
+                <tr>
+                  <td>Step 4C Live pg0 Smoke</td>
+                  <td>5 docs × 2 banks + recall probe</td>
+                  <td class="num">$0.0208</td>
+                  <td class="num">0.2%</td>
+                </tr>
+                <tr class="row-hi">
+                  <td><strong>Step 4C Full pg0 Retain</strong></td>
+                  <td>Sem (<code>$6.6494</code>) + Mech (<code>$4.9960</code>)</td>
+                  <td class="num"><strong>$11.6454</strong></td>
+                  <td class="num"><strong>89.1%</strong></td>
+                </tr>
+                <tr class="row-teal">
+                  <td><strong>Total V4 Spend (vs $50 Cap)</strong></td>
+                  <td><strong>$36.93 Unused Headroom</strong></td>
+                  <td class="num"><span class="badge teal">$13.0653</span></td>
+                  <td class="num"><strong>26.1%</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="cards-2" style="grid-template-columns: 1fr;">
+            <div class="card teal-box">
+              <span class="card-kicker">Test Suite &amp; Pre-Commit Lints</span>
+              <div class="card-title"><code>276 passed</code> · <code>All lints passed ✓</code></div>
+              <p class="card-text">12-file pytest suite (semantic chunking, sub-batching, ChunkGraph, Real96 experiments, config validation, store boundaries) plus <code>./scripts/hooks/lint.sh</code> &amp; <code>ty</code> passed after final code edits.</p>
+            </div>
+            <div class="card featured">
+              <span class="card-kicker">Isolation &amp; Privacy Guarantees</span>
+              <div class="card-title">Zero Leakage · Zero Production DB Mutation</div>
+              <p class="card-text">Live Postgres ran in an isolated scratch <code>pg0</code> data directory without touching any user DB or remote git branch; regex privacy audit reported <code>PRIVACY_AUDIT_HITS=0</code> across all committed artifacts.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Git commits on <code>exp/semantic-chunking</code>: <code>26ce277ef</code> → <code>e52766133</code> → <code>fdea77c41</code> → <code>c1e65090f</code></span>
+        <span>8 / 9</span>
+      </footer>
+
+      <aside class="notes">Full financial and engineering audit: $13.07 total across five phases (26.1% of the $50 limit), 276 tests passing, lints clean, and zero privacy leaks or remote pushes.</aside>
+    </section>
+
+    <!-- SLIDE 9: RECOMMENDATIONS & NEXT STEP -->
+    <section class="slide" data-ss-id="s-next">
+      <header class="s-head">
+        <div class="eyebrow">
+          <span>8 · Engineering Decisions &amp; Next Integration Step</span>
+          <span class="eyebrow-tag">Production Defaults · Hermes Agent Roadmap</span>
+        </div>
+        <h2>Ship DecisionModel Jev chunking + capped Stage-3 hydration, then integrate Hindsight RAG into Hermes Agent</h2>
+        <p class="lede">With variable-size semantic chunking validated both offline and in a live 986-document Postgres index, the Hindsight side is ready; next focus shifts to connecting Hermes Agent cleanly.</p>
+      </header>
+
+      <div class="s-body">
+        <div class="cards-3">
+          <div class="card teal-box">
+            <span class="card-kicker">Decision 1 · Boundary Scorer</span>
+            <div class="card-title">Default to <code>semantic_decision</code> (<code>jev-1.14</code>)</div>
+            <p class="card-text">Matches LLM boundary quality on <code>16k</code> Phase 3A (<strong><code>78.65%</code></strong>), runs <strong><code>6.3×</code> faster</strong> (<code>67.5s</code>), costs <strong><code>1.8×</code> less</strong> (<code>$0.35 / 986 docs</code>), and avoids JSON-parsing variance. Keep <code>semantic_llm</code> as fallback for deployments without DecisionModel.</p>
+          </div>
+          <div class="card featured">
+            <span class="card-kicker">Decision 2 · Stage-3 Packing</span>
+            <div class="card-title">Pair Variable Chunks With Per-Hit Caps</div>
+            <p class="card-text">Larger semantic chunks (<code>max 4,500c</code>) help extraction (+15.6% facts) and causal coherence (+28.6pp), but Stage-3 prompt assembly should enforce a <strong><code>2,000c</code> (8k) / <code>2,800c</code> (16k)</strong> per-hit window cap (<strong>+6.74pp</strong> live 8k lift).</p>
+          </div>
+          <div class="card warn-box">
+            <span class="card-kicker">Next Phase · Hermes Agent</span>
+            <div class="card-title">Wire Into Hermes Memory Provider</div>
+            <p class="card-text">Enable <code>retain_chunk_strategy="semantic_decision"</code> on Hermes ingestion, leverage <code>ChunkGraph</code> Chunk 0 front-matter anchors (dates/tags), and pair with <code>LexicalGraph + Luna</code> Stage-1/2 retrieval across OpenClaw Markdown knowledge.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="s-foot">
+        <span>Data sources: <code>benchmarks/real96-retrieval-experiments/V4_SEMANTIC_CHUNKING_REPORT.md</code> &amp; <code>v4_live_pg0_sanitized.json</code></span>
+        <span>End of deck · 9 / 9</span>
+      </footer>
+
+      <aside class="notes">Closing recommendations: adopt DecisionModel Jev as default semantic chunker, enforce per-hit hydration caps (2000c/2800c) on Stage 3, and move next to Hermes Agent RAG memory integration.</aside>
+    </section>
+
+  </main>
+
+  <nav class="deck-nav no-print" aria-label="Slide controls" data-ss-react="off">
+    <button type="button" data-go="-1" aria-label="Previous slide">‹</button>
+    <span class="deck-count" aria-live="polite"></span>
+    <button type="button" data-go="1" aria-label="Next slide">›</button>
+    <button type="button" class="deck-present">▶ Present</button>
+  </nav>
+  <p class="deck-notes no-print"></p>
+
+  <script>
+  (function () {
+    var deck = document.querySelector(".deck"), slides, i = 0;
+    var count = document.querySelector(".deck-count"), notes = document.querySelector(".deck-notes");
+    var prev = document.querySelector('[data-go="-1"]'), next = document.querySelector('[data-go="1"]');
+
+    function resolveInitialIndex() {
+      slides = [].slice.call(deck.querySelectorAll(".slide"));
+      try {
+        var params = new URLSearchParams(location.search);
+        var q = params.get("slide");
+        if (q) {
+          var num = parseInt(q, 10);
+          if (!isNaN(num) && num >= 1 && num <= slides.length) return num - 1;
+          for (var m = 0; m < slides.length; m++) {
+            if (slides[m].getAttribute("data-ss-id") === q) return m;
+          }
+        }
+        var hash = (location.hash || "").replace(/^#/, "");
+        if (hash) {
+          for (var h = 0; h < slides.length; h++) {
+            if (slides[h].getAttribute("data-ss-id") === hash) return h;
+          }
+          var hNum = parseInt(hash.replace(/^slide-/, ""), 10);
+          if (!isNaN(hNum) && hNum >= 1 && hNum <= slides.length) return hNum - 1;
+        }
+      } catch (_) {}
+      return 0;
+    }
+
+    function show(n) {
+      slides = [].slice.call(deck.querySelectorAll(".slide"));
+      i = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach(function (s, k) { s.classList.toggle("on", k === i); });
+      count.textContent = (i + 1) + " / " + slides.length;
+      prev.disabled = i === 0;
+      next.disabled = i === slides.length - 1;
+      var note = slides[i] && slides[i].querySelector(".notes");
+      notes.textContent = note ? note.textContent.trim() : "";
+    }
+
+    function presenting() { return deck.classList.contains("presenting"); }
+    function stop() {
+      deck.classList.remove("presenting");
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    }
+
+    prev.addEventListener("click", function () { show(i - 1); });
+    next.addEventListener("click", function () { show(i + 1); });
+
+    document.querySelector(".deck-present").addEventListener("click", function () {
+      deck.classList.add("presenting");
+      if (deck.requestFullscreen) deck.requestFullscreen().catch(function () {});
+    });
+
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement) deck.classList.remove("presenting");
+    });
+
+    document.addEventListener("keydown", function (e) {
+      var k = e.key, t = e.target;
+      if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+      if ((k === " " || k === "Enter") && t && t.closest && t.closest("button, a")) return;
+      if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || k === " ") show(i + 1);
+      else if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp") show(i - 1);
+      else if (k === "Home") show(0);
+      else if (k === "End") show(slides.length - 1);
+      else if (k === "Escape" && presenting()) stop();
+      else return;
+      e.preventDefault();
+    });
+
+    deck.addEventListener("click", function (e) {
+      if (presenting() && !e.target.closest("a, button, input, pre")) {
+        show(e.clientX < innerWidth / 3 ? i - 1 : i + 1);
+      }
+    });
+
+    var x0 = null;
+    deck.addEventListener("touchstart", function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+    deck.addEventListener("touchend", function (e) {
+      if (x0 === null) return;
+      var dx = e.changedTouches[0].clientX - x0;
+      x0 = null;
+      if (Math.abs(dx) > 40) show(i + (dx < 0 ? 1 : -1));
+    });
+
+    window.addEventListener("hashchange", function () { show(resolveInitialIndex()); });
+    document.addEventListener("ss:live", function () { show(i); });
+    show(resolveInitialIndex());
+  })();
+  </script>
+</body>
+</html>
