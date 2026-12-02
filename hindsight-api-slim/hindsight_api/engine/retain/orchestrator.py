@@ -4981,9 +4981,9 @@ def _build_semantic_boundary_scorer(strategy: str, config, llm_config: Any):
         dm_cfg = retain_dm_cfg() if callable(retain_dm_cfg) else None
         if dm_cfg is None:
             return None
-        from ..decision_model import DecisionModel
+        from ..decision_model import retain_decision_engine
 
-        return DecisionModelBoundaryScorer(DecisionModel.from_config(dm_cfg))
+        return DecisionModelBoundaryScorer(retain_decision_engine(dm_cfg))
     if strategy == "semantic_llm" and llm_config is not None:
         return LLMBoundaryScorer(llm_config)
     return None

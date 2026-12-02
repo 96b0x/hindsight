@@ -394,31 +394,40 @@ def _profile_env_drifted(config: dict[str, Any]) -> bool:
     """Whether the plugin-owned keys in the profile env differ from what *config* builds.
     A key the build no longer sets (a removed base URL) still counts as drift."""
     on_disk = _load_simple_env(_embedded_profile_env_path(config))
-    owned = {key: value for key, value in on_disk.items() if key in _PLUGIN_PROFILE_ENV_KEYS}
-    return owned != _build_embedded_profile_env(config)
+    built = _build_embedded_profile_env(config)
+    managed_keys = _PLUGIN_PROFILE_ENV_KEYS | set(built.keys())
+    owned = {key: value for key, value in on_disk.items() if key in managed_keys}
+    return owned != built
+
+
+def _scoped_secret_or_empty(name: str) -> str:
+    try:
+        return str(get_secret(name, "") or "")
+    except UnscopedSecretError:
+        return ""
+
+
+def _bool_env_str(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "true" if str(value).strip().lower() in {"1", "true", "yes", "on"} else "false"
 
 
 def _build_embedded_profile_env(config: dict[str, Any], *, llm_api_key: str | None = None) -> dict[str, str]:
     """Build the profile-scoped env that standalone hindsight-embed consumes."""
     if llm_api_key is None:
         llm_api_key = _embedded_llm_api_key(config)
+    resolved_llm_key = str(llm_api_key or ("not-needed" if config.get("llm_provider") == "openai_compatible" else ""))
     env_values = {
         "HINDSIGHT_API_LLM_PROVIDER": str(_daemon_llm_provider(config.get("llm_provider", ""))),
         # A keyless local OpenAI-style server still runs as "openai", which the server refuses without a key (#5603).
-        "HINDSIGHT_API_LLM_API_KEY": str(
-            llm_api_key or ("not-needed" if config.get("llm_provider") == "openai_compatible" else "")
-        ),
+        "HINDSIGHT_API_LLM_API_KEY": resolved_llm_key,
         "HINDSIGHT_API_LLM_MODEL": str(config.get("llm_model", "")),
         "HINDSIGHT_API_LOG_LEVEL": "info",
     }
     # Base URL is per-profile like the key beside it (the scoped key must not go to the default's host);
     # on the scopeless daemon worker a miss is a miss, never os.environ (same rule as the key above).
-    base_url = config.get("llm_base_url")
-    if not base_url:
-        try:
-            base_url = get_secret("HINDSIGHT_API_LLM_BASE_URL", "") or ""
-        except UnscopedSecretError:
-            base_url = ""
+    base_url = config.get("llm_base_url") or _scoped_secret_or_empty("HINDSIGHT_API_LLM_BASE_URL")
     if base_url:
         env_values["HINDSIGHT_API_LLM_BASE_URL"] = str(base_url)
     if (idle_timeout := config.get("idle_timeout")) is None:
@@ -427,6 +436,50 @@ def _build_embedded_profile_env(config: dict[str, Any], *, llm_api_key: str | No
         env_values["HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT"] = str(_parse_int_setting(idle_timeout, _DEFAULT_IDLE_TIMEOUT))
     if database_url := _embedded_database_url(config):
         env_values["HINDSIGHT_EMBED_API_DATABASE_URL"] = database_url
+
+    # Optional V5 semantic-chunking / OpenRouter embeddings & DecisionModel overrides (only emitted when set).
+    optional_str_map = (
+        ("retain_chunk_strategy", "HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"),
+        ("retain_chunk_min_chars", "HINDSIGHT_API_RETAIN_CHUNK_MIN_CHARS"),
+        ("retain_chunk_max_chars", "HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS"),
+        ("retain_chunk_split_threshold", "HINDSIGHT_API_RETAIN_CHUNK_SPLIT_THRESHOLD"),
+        ("embeddings_provider", "HINDSIGHT_API_EMBEDDINGS_PROVIDER"),
+        ("embeddings_model", "HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL"),
+        ("embeddings_base_url", "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL"),
+        ("embeddings_dimensions", "HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS"),
+        ("decision_model_provider", "HINDSIGHT_API_DECISION_MODEL_PROVIDER"),
+        ("decision_model_model", "HINDSIGHT_API_DECISION_MODEL_MODEL"),
+        ("decision_model_base_url", "HINDSIGHT_API_DECISION_MODEL_BASE_URL"),
+        ("reranker_provider", "HINDSIGHT_API_RERANKER_PROVIDER"),
+    )
+    for cfg_key, env_key in optional_str_map:
+        val = config.get(cfg_key)
+        if val is not None and str(val).strip() != "":
+            env_values[env_key] = str(val).strip()
+
+    for cfg_key, env_key in (
+        ("retain_chunk_separate_frontmatter", "HINDSIGHT_API_RETAIN_CHUNK_SEPARATE_FRONTMATTER"),
+        ("recall_stitch_adjacent_chunks", "HINDSIGHT_API_RECALL_STITCH_ADJACENT_CHUNKS"),
+    ):
+        if cfg_key in config and config.get(cfg_key) is not None and config.get(cfg_key) != "":
+            env_values[env_key] = _bool_env_str(config.get(cfg_key))
+
+    emb_key = config.get("embeddings_api_key") or _scoped_secret_or_empty("HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY")
+    if not emb_key and env_values.get("HINDSIGHT_API_EMBEDDINGS_PROVIDER", "").lower() == "openai" and resolved_llm_key:
+        emb_key = resolved_llm_key
+    if emb_key:
+        env_values["HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY"] = str(emb_key)
+
+    dm_key = config.get("decision_model_api_key") or _scoped_secret_or_empty("HINDSIGHT_API_DECISION_MODEL_API_KEY")
+    if (
+        not dm_key
+        and env_values.get("HINDSIGHT_API_DECISION_MODEL_PROVIDER", "").lower() == "typesafe"
+        and resolved_llm_key
+    ):
+        dm_key = resolved_llm_key
+    if dm_key:
+        env_values["HINDSIGHT_API_DECISION_MODEL_API_KEY"] = str(dm_key)
+
     return env_values
 
 
@@ -479,9 +532,10 @@ def _materialize_embedded_profile_env(config: dict[str, Any], *, llm_api_key: st
     profile_env = _embedded_profile_env_path(config)
     profile_env.parent.mkdir(parents=True, exist_ok=True)
     env_values = _build_embedded_profile_env(config, llm_api_key=llm_api_key)
-    # Keep the keys this plugin does not own (see _PLUGIN_PROFILE_ENV_KEYS).
+    # Keep the keys this plugin does not own (baseline + any dynamic V5 keys set in this build).
+    managed_keys = _PLUGIN_PROFILE_ENV_KEYS | set(env_values.keys())
     for key, value in _load_simple_env(profile_env).items():
-        if key not in _PLUGIN_PROFILE_ENV_KEYS:
+        if key not in managed_keys:
             env_values.setdefault(key, value)
     content = "".join(f"{key}={value}\n" for key, value in env_values.items())
     try:

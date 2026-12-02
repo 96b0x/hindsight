@@ -906,6 +906,12 @@ def _engine(operation: DecisionModelOperation, setup: DecisionModelConfig) -> De
     return DecisionModel.from_config(setup)
 
 
+@lru_cache(maxsize=4)
+def retain_decision_engine(setup: DecisionModelConfig) -> DecisionModel:
+    """Cached DecisionModel client for retain semantic chunking so live servers reuse one session pool."""
+    return DecisionModel.from_config(setup)
+
+
 def decision_engine(operation: DecisionModelOperation) -> DecisionModel | None:
     """The decision model ``operation`` asks, or None when it has none set up.
 
