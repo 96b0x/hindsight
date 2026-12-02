@@ -241,4 +241,3 @@ def collapse_chunk_duplicates(
 
     collapsed.sort(key=lambda c: c.rrf_score, reverse=True)
     return collapsed
-
