@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal
 
 import aiohttp
 from pydantic import BaseModel, ConfigDict, Field
@@ -3317,7 +3317,6 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
                 max_concurrent=member.cohere_max_concurrent,
             )
         elif funnel_provider in ("typesafe", "decision_model"):
-            from .decision_model import DecisionModel
             from .search.decision_reranker import DecisionModelReranker
 
             s1_key = member.typesafe_api_key or member.openrouter_api_key or api_key
