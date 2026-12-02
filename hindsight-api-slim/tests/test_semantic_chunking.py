@@ -1,0 +1,155 @@
+"""Unit tests for variable-size semantic chunking (DecisionModel / LLM / AST blocks)."""
+
+from __future__ import annotations
+
+import pytest
+
+from hindsight_api.engine.decision_model import DecisionAnswer
+from hindsight_api.engine.retain.semantic_chunking import (
+    DecisionModelBoundaryScorer,
+    LLMBoundaryScorer,
+    extract_frontmatter_and_blocks,
+    segment_blocks_by_scores,
+    semantic_chunk_document,
+)
+
+
+class _FakeDecisionClient:
+    def __init__(self, prob_by_boundary: dict[str, float], *, fail: bool = False) -> None:
+        self.prob_by_boundary = prob_by_boundary
+        self.fail = fail
+        self.calls: list[dict] = []
+
+    async def ask_all(self, state: str, questions: dict, *, scope: str) -> dict[str, DecisionAnswer]:
+        self.calls.append({"state": state, "question_ids": sorted(questions), "scope": scope})
+        if self.fail:
+            raise RuntimeError("decision endpoint down")
+        return {qid: DecisionAnswer(noul=self.prob_by_boundary.get(qid, 0.1)) for qid in questions}
+
+
+def test_extract_frontmatter_and_atomic_blocks_preserves_code_tables_and_headings() -> None:
+    doc = """---
+title: Durable Object Cache Notes
+date: 2026-11-18
+tags:
+  - cloudflare
+  - memory
+---
+
+# Deployment
+
+Run the preflight check before deploying.
+
+```python
+def deploy():
+    # blank line inside fence must not split block
+
+    return "ok"
+```
+
+## Config Table
+
+| Key | Value |
+| --- | --- |
+| mode | lexical-graph |
+| ttl | 60s |
+"""
+    fm, blocks = extract_frontmatter_and_blocks(doc)
+    assert fm is not None
+    assert "title: Durable Object Cache Notes" in fm
+    assert "Deployment" not in fm
+
+    assert [b.block_type for b in blocks] == ["prose", "code", "table"]
+    assert blocks[0].text.startswith("# Deployment\n\nRun the preflight check")
+    assert blocks[0].heading == "Deployment"
+    assert "# blank line inside fence" in blocks[1].text
+    assert 'return "ok"' in blocks[1].text
+    assert "## Config Table" in blocks[2].text
+    assert "| ttl | 60s |" in blocks[2].text
+    assert blocks[2].heading == "Config Table"
+
+    # A horizontal rule at top without key:value metadata must NOT be treated as front matter.
+    hr_doc = "---\n\nJust a separator line."
+    fm2, blocks2 = extract_frontmatter_and_blocks(hr_doc)
+    assert fm2 is None
+    assert len(blocks2) == 2
+
+
+def test_segment_blocks_variable_sizes_merge_split_and_overflow() -> None:
+    fm = "---\ntitle: Spec\n---"
+    _, blocks = extract_frontmatter_and_blocks(
+        "Intro paragraph explaining the architecture cleanly.\n\n"
+        + ("A" * 180)
+        + "\n\n"
+        + ("B" * 180)
+        + "\n\n"
+        + ("C" * 180)
+        + "\n\n"
+        + ("D" * 180)
+    )
+    assert fm and len(blocks) == 5
+
+    # Low prob on 0->1, high prob (0.9) on 1->2, low prob on 2->3 and 3->4 (exceeding max_chars=430)
+    chunks = segment_blocks_by_scores(
+        fm,
+        blocks,
+        [0.05, 0.90, 0.10, 0.40],
+        min_chars=120,
+        hard_max_chars=430,
+        split_threshold=0.55,
+    )
+    assert chunks[0].chunk_type == "frontmatter"
+    assert chunks[0].text == fm
+    # Block 0 + Block 1 merged (<= 430), split cleanly at prob=0.90 before B*180
+    assert "Intro paragraph" in chunks[1].text and ("A" * 180) in chunks[1].text
+    # Remaining B+C+D > 430 so overflow picks the strongest interior seam (prob=0.40 between C and D)
+    assert ("B" * 180) in chunks[2].text and ("C" * 180) in chunks[2].text
+    assert chunks[3].text == ("D" * 180)
+
+
+def test_segment_blocks_falls_back_cleanly_on_oversized_single_block() -> None:
+    huge = " ".join(f"sentence{i}." for i in range(120))
+    _, blocks = extract_frontmatter_and_blocks(huge, separate_frontmatter=False)
+    assert len(blocks) == 1
+    chunks = segment_blocks_by_scores(None, blocks, [], min_chars=50, hard_max_chars=260)
+    assert len(chunks) > 1
+    assert all(len(c.text) <= 260 for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_decision_model_and_llm_boundary_scorers() -> None:
+    doc = (
+        "---\ntags: [skill]\n---\n\n"
+        "Paragraph one introduces the ingestion queue.\n\n"
+        "Paragraph two continues describing the queue backoff.\n\n"
+        "Paragraph three pivots completely to billing metrics and quotas."
+    )
+    # 1. DecisionModel scorer averages/reads noul answers across batched windows
+    dm_client = _FakeDecisionClient({"b_0": 0.12, "b_1": 0.91})
+    scorer = DecisionModelBoundaryScorer(dm_client, max_window_chars=150, overlap_blocks=1)
+    chunks = await semantic_chunk_document(doc, scorer=scorer, min_chars=40, hard_max_chars=2000, split_threshold=0.55)
+    assert dm_client.calls[0]["scope"] == "decision_chunk_boundary"
+    assert chunks[0].chunk_type == "frontmatter"
+    assert len(chunks) == 3
+    assert "Paragraph one" in chunks[1].text and "Paragraph two" in chunks[1].text
+    assert "Paragraph three" in chunks[2].text
+
+    # 2. DecisionModel fail-open on exception still returns valid chunks
+    failing = DecisionModelBoundaryScorer(_FakeDecisionClient({}, fail=True))
+    fallback_chunks = await semantic_chunk_document(doc, scorer=failing, min_chars=40, hard_max_chars=2000)
+    assert fallback_chunks[0].chunk_type == "frontmatter"
+    assert "Paragraph three" in fallback_chunks[-1].text
+
+    # 3. LLM scorer parses JSON fences and splits at requested block index
+    async def _fake_llm(_messages: list[dict[str, str]]) -> str:
+        return '```json\n{"split_before": [2]}\n```'
+
+    llm_chunks = await semantic_chunk_document(
+        doc,
+        scorer=LLMBoundaryScorer(_fake_llm),
+        min_chars=40,
+        hard_max_chars=2000,
+    )
+    assert len(llm_chunks) == 3
+    assert "Paragraph two" in llm_chunks[1].text
+    assert "Paragraph three" in llm_chunks[2].text
