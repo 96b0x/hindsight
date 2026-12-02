@@ -3061,6 +3061,7 @@ async def extract_facts_from_text(
     context_after: str = "",
     document_chunk_index: int | None = None,
     document_chunk_count: int | None = None,
+    pre_chunks: list[str] | None = None,
 ) -> tuple[list[Fact], list[tuple[str, int]], TokenUsage]:
     """
     Extract semantic facts from conversational or narrative text using LLM.
@@ -3112,11 +3113,15 @@ async def extract_facts_from_text(
     if extraction_prompt is None:
         extraction_prompt = _build_extraction_prompt_and_schema(config)
 
-    chunks = chunk_text(
-        text,
-        max_chars=config.retain_chunk_size,
-        structured_chunk_size=config.retain_structured_chunk_size,
-        max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
+    chunks = (
+        [c for c in pre_chunks if c]
+        if pre_chunks is not None
+        else chunk_text(
+            text,
+            max_chars=config.retain_chunk_size,
+            structured_chunk_size=config.retain_structured_chunk_size,
+            max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
+        )
     )
 
     # Log chunk count before starting LLM requests
@@ -3890,11 +3895,15 @@ def _extract_facts_chunks(
     global_chunk_idx = 0
 
     for content_index, content in enumerate(contents):
-        chunks = chunk_text(
-            content.content,
-            config.retain_chunk_size,
-            structured_chunk_size=config.retain_structured_chunk_size,
-            max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
+        chunks = (
+            [c for c in content.pre_chunks if c]
+            if content.pre_chunks is not None
+            else chunk_text(
+                content.content,
+                config.retain_chunk_size,
+                structured_chunk_size=config.retain_structured_chunk_size,
+                max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
+            )
         )
         for chunk in chunks:
             chunks_metadata.append(
@@ -4099,6 +4108,7 @@ async def extract_facts_from_contents(
             context_after=item.context_after,
             document_chunk_index=item.document_chunk_index,
             document_chunk_count=item.document_chunk_count,
+            pre_chunks=item.pre_chunks,
         )
         fact_extraction_tasks.append(task)
 
