@@ -153,3 +153,127 @@ async def test_decision_model_and_llm_boundary_scorers() -> None:
     assert len(llm_chunks) == 3
     assert "Paragraph two" in llm_chunks[1].text
     assert "Paragraph three" in llm_chunks[2].text
+
+
+def test_retain_chunk_strategy_config_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hindsight_api.config import HindsightConfig
+
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_CHUNK_STRATEGY", "semantic_decision")
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS", "5000")
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS", "64000")
+    cfg = HindsightConfig.from_env()
+    assert cfg.retain_chunk_strategy == "semantic_decision"
+    assert cfg.retain_chunk_max_chars == 5000
+
+    # Completion tokens must exceed retain_chunk_max_chars when semantic strategy is active.
+    monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS", "4000")
+    with pytest.raises(ValueError, match="HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS"):
+        HindsightConfig.from_env()
+
+    # Invalid strategy fails fast.
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_CHUNK_STRATEGY", "bogus")
+    with pytest.raises(ValueError, match="HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"):
+        HindsightConfig.from_env()
+
+
+@pytest.mark.asyncio
+async def test_retain_orchestrator_preserves_variable_pre_chunks_and_frontmatter_graph_anchor() -> None:
+    from types import SimpleNamespace
+
+    from hindsight_api.config import HindsightConfig
+    from hindsight_api.engine.retain import fact_extraction, orchestrator
+    from hindsight_api.engine.retain.types import RetainContent
+    from hindsight_api.engine.search.chunk_graph import (
+        ChunkNode,
+        LexicalGraphStage1CrossEncoder,
+        build_chunk_graph,
+    )
+    from hindsight_api.engine.search.rerank_metadata import RerankCandidateMeta, rerank_candidate_metadata
+
+    cfg = HindsightConfig.from_env()
+    # Keep default mechanical when strategy="mechanical"
+    item_long = RetainContent(content=("alpha " * 600).strip())
+    mech_chunks, mech_map = await orchestrator._chunk_contents_for_retain([item_long], cfg)
+    assert len(mech_chunks) >= 2
+    assert mech_map == [0] * len(mech_chunks)
+
+    # Pre-chunks > retain_chunk_size (3000) pass through intact in both orchestrator & _extract_facts_chunks
+    cohesive_long_chunk = ("Cohesive paragraph about Durable Objects caching. " * 80).strip()
+    assert len(cohesive_long_chunk) > cfg.retain_chunk_size
+    pre_item = RetainContent(content="unused raw", pre_chunks=["---\ntags: [do-cache]\n---", cohesive_long_chunk])
+    out_chunks, out_map = await orchestrator._chunk_contents_for_retain([pre_item], cfg)
+    assert out_chunks == ["---\ntags: [do-cache]\n---", cohesive_long_chunk]
+    assert out_map == [0, 0]
+
+    extracted = fact_extraction._extract_facts_chunks([pre_item], cfg)
+    assert len(extracted.chunks) == 2
+    assert extracted.chunks[1].chunk_text == cohesive_long_chunk
+
+    # Semantic LLM strategy via orchestrator._chunk_contents_for_retain
+    sem_cfg = HindsightConfig.from_env()
+    object.__setattr__(sem_cfg, "retain_chunk_strategy", "semantic_llm")
+    object.__setattr__(sem_cfg, "retain_chunk_min_chars", 20)
+    fake_llm = SimpleNamespace(
+        call=None,
+    )
+
+    async def _fake_call(**kwargs):
+        return SimpleNamespace(content='{"split_before": [1]}')
+
+    fake_llm.call = _fake_call
+    doc = (
+        "---\ntitle: Edge Cache\ntags: [cloudflare, durable-objects]\n---\n\n"
+        "Section A details explaining durable object edge caching.\n\n"
+        "Section B pivots cleanly to billing and rate limits."
+    )
+    sem_chunks, _ = await orchestrator._chunk_contents_for_retain(
+        [RetainContent(content=doc)], sem_cfg, llm_config=fake_llm
+    )
+    assert len(sem_chunks) == 3
+    assert "tags: [cloudflare" in sem_chunks[0]
+
+    # ChunkGraph stores frontmatter metadata anchor from Chunk 0 and boosts body scoring
+    nodes = [
+        ChunkNode(
+            chunk_id="edge.md::0",
+            document_id="edge.md",
+            chunk_index=0,
+            heading="frontmatter",
+            text=sem_chunks[0],
+            chunk_type="frontmatter",
+        ),
+        ChunkNode(
+            chunk_id="edge.md::1",
+            document_id="edge.md",
+            chunk_index=1,
+            heading="Details",
+            text=sem_chunks[1],
+        ),
+        ChunkNode(
+            chunk_id="other.md::0",
+            document_id="other.md",
+            chunk_index=0,
+            heading="Other",
+            text="Generic caching notes unrelated to cloudflare.",
+        ),
+    ]
+    graph = build_chunk_graph(nodes)
+    assert "tags: [cloudflare, durable-objects]" in graph.doc_frontmatter["edge.md"]
+
+    enc = LexicalGraphStage1CrossEncoder(chunk_graph=graph)
+    metas = [
+        RerankCandidateMeta(document_id="edge.md", normalized_doc="edge.md", rrf_rank=1, channels=("semantic#1",)),
+        RerankCandidateMeta(document_id="other.md", normalized_doc="other.md", rrf_rank=1, channels=("semantic#1",)),
+    ]
+    tok = rerank_candidate_metadata.set(metas)
+    try:
+        sc = await enc.predict(
+            [
+                ("cloudflare durable-objects edge cache", sem_chunks[1]),
+                ("cloudflare durable-objects edge cache", "Generic caching notes unrelated to cloudflare."),
+            ]
+        )
+    finally:
+        rerank_candidate_metadata.reset(tok)
+    assert sc[0] > sc[1]

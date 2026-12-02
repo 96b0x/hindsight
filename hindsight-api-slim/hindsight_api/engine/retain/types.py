@@ -204,6 +204,10 @@ class RetainContent:
     #: None for a chunk of an oversized document's later slice, which does not know the total.
     document_chunk_index: int | None = None
     document_chunk_count: int | None = None
+    #: Optional pre-segmented chunk strings produced up front (e.g. semantic or
+    #: streaming retain chunks). Downstream extractors keep these intact rather than
+    #: re-splitting at ``retain_chunk_size``.
+    pre_chunks: list[str] | None = None
 
     def __post_init__(self) -> None:
         # Drop null-valued metadata keys (issue #3209): the retain API accepts
