@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -46,7 +47,12 @@ class SemanticChunk:
 class BoundaryScorer(Protocol):
     """Protocol returning per-boundary split probabilities in ``[0.0, 1.0]``."""
 
-    async def score_boundaries(self, blocks: Sequence[DocumentBlock]) -> list[float]:
+    async def score_boundaries(
+        self,
+        blocks: Sequence[DocumentBlock],
+        *,
+        max_chunk_chars: int = 4500,
+    ) -> list[float]:
         """Return ``len(blocks) - 1`` split scores where ``score >= threshold`` favors splitting."""
 
 
@@ -84,6 +90,74 @@ def _recursive_text_split(text: str, max_chars: int) -> list[str]:
         if all(len(x) <= max_chars for x in out):
             return [x for x in out if x.strip()]
     return [text[i : i + max_chars] for i in range(0, len(text), max_chars)]
+
+
+_FM_PRIORITY_KEYS = ("title", "date", "created", "updated", "status", "tags", "type", "category")
+
+
+def format_frontmatter_context_header(frontmatter: str | None, *, max_chars: int = 240) -> str:
+    """Distill leading YAML/TOML front matter into a compact single-line context header."""
+    if not frontmatter or max_chars <= 0:
+        return ""
+    lines = [ln.rstrip() for ln in frontmatter.splitlines()]
+    # Strip outer --- / +++ / ... fences.
+    if lines and lines[0].strip() in ("---", "+++"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() in ("---", "...", "+++"):
+        lines = lines[:-1]
+
+    pairs: dict[str, str] = {}
+    order: list[str] = []
+    cur_key: str | None = None
+    cur_list: list[str] = []
+
+    def _flush_list() -> None:
+        nonlocal cur_key, cur_list
+        if cur_key is not None and cur_list:
+            pairs[cur_key] = ", ".join(cur_list)
+        cur_key = None
+        cur_list = []
+
+    for raw_ln in lines:
+        stripped = raw_ln.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("- ") and cur_key is not None:
+            item = stripped[2:].strip().strip("'\"")
+            if item:
+                cur_list.append(item)
+            continue
+        kv = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*[:=]\s*(.*)$", raw_ln)
+        if not kv:
+            continue
+        _flush_list()
+        key = kv.group(1).strip().lower()
+        val = kv.group(2).strip().strip("'\"")
+        if key not in pairs:
+            order.append(key)
+        if not val:
+            cur_key = key
+            cur_list = []
+            pairs.setdefault(key, "")
+        else:
+            pairs[key] = val.strip("[]")
+    _flush_list()
+
+    ordered_keys = [k for k in _FM_PRIORITY_KEYS if k in pairs and pairs[k]]
+    for k in order:
+        if k not in ordered_keys and pairs.get(k):
+            ordered_keys.append(k)
+    if not ordered_keys:
+        return ""
+
+    parts = [f"{k}={pairs[k]}" for k in ordered_keys]
+    prefix = "[Document metadata: "
+    suffix = "]"
+    inner_budget = max(0, max_chars - len(prefix) - len(suffix))
+    body = " | ".join(parts)
+    if len(body) > inner_budget:
+        body = body[: max(0, inner_budget - 3)].rstrip(" |") + "..."
+    return f"{prefix}{body}{suffix}" if body else ""
 
 
 def _extract_leading_frontmatter(text: str) -> tuple[str | None, str, int]:
@@ -325,23 +399,31 @@ class DecisionModelBoundaryScorer:
         self,
         client: DecisionModel,
         *,
-        max_window_chars: int = 11000,
+        max_window_chars: int = 24000,
         overlap_blocks: int = 2,
-        max_block_chars: int = 1200,
+        max_block_chars: int = 1800,
+        default_max_chunk_chars: int = 4500,
         scope: str = "decision_chunk_boundary",
     ) -> None:
         self._client = client
         self._max_window_chars = max_window_chars
         self._overlap_blocks = overlap_blocks
         self._max_block_chars = max_block_chars
+        self._default_max_chunk_chars = default_max_chunk_chars
         self._scope = scope
 
-    async def score_boundaries(self, blocks: Sequence[DocumentBlock]) -> list[float]:
+    async def score_boundaries(
+        self,
+        blocks: Sequence[DocumentBlock],
+        *,
+        max_chunk_chars: int | None = None,
+    ) -> list[float]:
         """Score every boundary ``b_i`` between ``blocks[i]`` and ``blocks[i+1]`` in batched calls."""
         n = len(blocks)
         if n <= 1:
             return []
 
+        limit = int(max_chunk_chars or self._default_max_chunk_chars)
         buckets: list[list[float]] = [[] for _ in range(n - 1)]
         for start, end in _iter_block_windows(
             blocks,
@@ -349,24 +431,38 @@ class DecisionModelBoundaryScorer:
             overlap_blocks=self._overlap_blocks,
             max_block_chars=self._max_block_chars,
         ):
-            parts = []
+            parts = [
+                f"Chunking budget: each retrieval chunk MUST remain semantically cohesive and NO MORE THAN {limit} characters. "
+                f"Each block header shows its true character length; prefer splitting at natural logical or topic shifts "
+                f"so chunks do not exceed {limit} characters."
+            ]
             for idx in range(start, end):
                 blk = blocks[idx]
                 head_tag = f" | heading: {blk.heading}" if blk.heading else ""
                 body = _clamp_block_for_prompt(blk.text, self._max_block_chars)
-                parts.append(f"[Block {idx}{head_tag}]\n{body}")
+                parts.append(f"[Block {idx} | {len(blk.text)} chars{head_tag}]\n{body}")
             state = "\n\n---\n\n".join(parts)
 
             questions: dict[str, DecisionQuestion] = {}
+            approx_run_chars = 0
+            last_heading = blocks[start].heading
             for boundary_idx in range(start, end - 1):
+                blk = blocks[boundary_idx]
+                if blk.heading and blk.heading != last_heading:
+                    approx_run_chars = len(blk.text)
+                    last_heading = blk.heading
+                else:
+                    approx_run_chars += len(blk.text) + (2 if approx_run_chars else 0)
                 nxt = boundary_idx + 1
+                next_len = len(blocks[nxt].text)
                 questions[f"b_{boundary_idx}"] = DecisionQuestion(
                     type="noul",
                     instructions=(
-                        f"Evaluate boundary between [Block {boundary_idx}] and [Block {nxt}]. "
-                        f"Does [Block {nxt}] start a distinct topic, independent Markdown section, "
-                        f"or unrelated subject that belongs in a separate retrieval chunk rather than "
-                        f"continuing [Block {boundary_idx}]?"
+                        f"Evaluate boundary between [Block {boundary_idx}] ({len(blk.text)} chars; "
+                        f"~{approx_run_chars} chars since section start) and [Block {nxt}] ({next_len} chars). "
+                        f"Target chunk cap: no more than {limit} chars. "
+                        f"Should a new retrieval chunk start at [Block {nxt}] because it introduces a distinct topic/"
+                        f"section OR breaks a long span cleanly before exceeding {limit} chars?"
                     ),
                 )
 
@@ -386,8 +482,9 @@ class DecisionModelBoundaryScorer:
 
 _LLM_CHUNK_SYSTEM_PROMPT = (
     "You segment Markdown or prose documents into semantically cohesive retrieval chunks. "
-    "Blocks that continue the same topic, workflow, or explanation stay together in one chunk; "
-    "distinct topics, unrelated sub-subjects, or major section shifts begin a new chunk. "
+    "Blocks that continue the same topic, workflow, or explanation stay together in one chunk, "
+    "while obeying the per-chunk character ceiling stated by the user (prefer splitting cleanly before exceeding it). "
+    "Distinct topics, unrelated sub-subjects, or major section shifts begin a new chunk. "
     'Return ONLY JSON matching {"split_before": [<integer block indices>]}.'
 )
 
@@ -419,16 +516,18 @@ class LLMBoundaryScorer:
         self,
         llm_or_caller: Any,
         *,
-        max_window_chars: int = 12000,
+        max_window_chars: int = 28000,
         overlap_blocks: int = 2,
-        max_block_chars: int = 560,
-        max_completion_tokens: int = 350,
+        max_block_chars: int = 900,
+        max_completion_tokens: int = 1200,
+        default_max_chunk_chars: int = 4500,
     ) -> None:
         self._llm = llm_or_caller
         self._max_window_chars = max_window_chars
         self._overlap_blocks = overlap_blocks
         self._max_block_chars = max_block_chars
         self._max_completion_tokens = max_completion_tokens
+        self._default_max_chunk_chars = default_max_chunk_chars
 
     async def _invoke(self, messages: list[dict[str, str]]) -> str:
         call_attr = getattr(self._llm, "call", None)
@@ -444,12 +543,18 @@ class LLMBoundaryScorer:
         caller: Callable[[list[dict[str, str]]], Awaitable[str]] = self._llm
         return str(await caller(messages) or "")
 
-    async def score_boundaries(self, blocks: Sequence[DocumentBlock]) -> list[float]:
+    async def score_boundaries(
+        self,
+        blocks: Sequence[DocumentBlock],
+        *,
+        max_chunk_chars: int | None = None,
+    ) -> list[float]:
         """Ask the LLM which blocks begin a new semantic chunk in each window."""
         n = len(blocks)
         if n <= 1:
             return []
 
+        limit = int(max_chunk_chars or self._default_max_chunk_chars)
         scores = [0.0] * (n - 1)
         for start, end in _iter_block_windows(
             blocks,
@@ -464,8 +569,10 @@ class LLMBoundaryScorer:
                 head_tag = f" (heading: {blk.heading})" if blk.heading else ""
                 lines.append(f"[Block {idx}]{head_tag} ({len(blk.text)} chars):\n{preview}")
             user_prompt = (
-                f"Document blocks {start}..{end - 1}. Choose block indices in [{start + 1}..{end - 1}] "
-                "where a new topic/section clearly starts and should begin a new chunk.\n\n" + "\n\n---\n\n".join(lines)
+                f"Document blocks {start}..{end - 1}. Keep each chunk semantically cohesive and NO MORE THAN {limit} characters "
+                f"(exact char counts appear in every block header; split at logical boundaries before exceeding {limit} chars). "
+                f"Choose block indices in [{start + 1}..{end - 1}] where a new chunk should begin.\n\n"
+                + "\n\n---\n\n".join(lines)
             )
             messages = [
                 {"role": "system", "content": _LLM_CHUNK_SYSTEM_PROMPT},
@@ -533,6 +640,9 @@ def segment_blocks_by_scores(
             )
             offset += len(piece)
 
+    soft_floor = int(0.55 * hard_max_chars)
+    decayed_floor = max(overflow_min_score, split_threshold * 0.55)
+
     run_start = 0
     while run_start < n:
         cur_len = len(blocks[run_start].text)
@@ -559,7 +669,12 @@ def segment_blocks_by_scores(
                     run_start = idx
                 break
 
-            if cur_len >= min_chars and prob >= split_threshold:
+            effective_threshold = split_threshold
+            if cur_len >= soft_floor and hard_max_chars > soft_floor:
+                progress = min(1.0, (cur_len - soft_floor) / max(1.0, float(hard_max_chars - soft_floor)))
+                effective_threshold = split_threshold - progress * (split_threshold - decayed_floor)
+
+            if cur_len >= min_chars and prob >= effective_threshold:
                 _emit_range(run_start, idx)
                 run_start = idx
                 break
@@ -569,6 +684,26 @@ def segment_blocks_by_scores(
         else:
             _emit_range(run_start, n)
             run_start = n
+
+    # Merge a tiny trailing orphan body chunk into the previous body chunk when it fits cleanly.
+    body_start_idx = 1 if chunks and chunks[0].chunk_type == "frontmatter" else 0
+    if len(chunks) - body_start_idx >= 2:
+        prev_chunk = chunks[-2]
+        last_chunk = chunks[-1]
+        if (
+            prev_chunk.chunk_type == "body"
+            and last_chunk.chunk_type == "body"
+            and len(last_chunk.text) < min_chars
+            and len(prev_chunk.text) + 2 + len(last_chunk.text) <= hard_max_chars
+        ):
+            chunks[-2] = SemanticChunk(
+                text=f"{prev_chunk.text}\n\n{last_chunk.text}",
+                chunk_type="body",
+                heading=prev_chunk.heading or last_chunk.heading,
+                char_start=prev_chunk.char_start,
+                char_end=last_chunk.char_end,
+            )
+            chunks.pop()
 
     return chunks
 
@@ -593,7 +728,13 @@ async def semantic_chunk_document(
             hard_max_chars=hard_max_chars,
             split_threshold=split_threshold,
         )
-    split_probs = await scorer.score_boundaries(blocks)
+    params = inspect.signature(scorer.score_boundaries).parameters
+    accepts_cap = "max_chunk_chars" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    split_probs = (
+        await scorer.score_boundaries(blocks, max_chunk_chars=hard_max_chars)
+        if accepts_cap
+        else await scorer.score_boundaries(blocks)
+    )
     return segment_blocks_by_scores(
         frontmatter,
         blocks,
