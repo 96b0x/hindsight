@@ -2211,25 +2211,7 @@ async def retain_batch(
     # handed the wrong config (StaticConfigProxy raises ConfigFieldAccessError,
     # an AttributeError subclass, for bank-configurable fields) — which re-chunks
     # at different boundaries and makes every stored chunk look changed. Fail loud.
-    chunk_size = config.retain_chunk_size
-    structured_chunk_size = config.retain_structured_chunk_size
-    # Same reasoning for the image cap: it moves chunk boundaries in exactly the
-    # same way, so it must come from this resolved config too.
-    max_attachments_per_chunk = config.retain_max_attachments_per_chunk
-    all_pre_chunks: list[str] = []
-    chunk_to_content: list[int] = []  # maps chunk index -> index into contents
-    for content_idx, content in enumerate(contents):
-        # Streamed, not materialised per content: `iter_chunks` yields each chunk as it is
-        # cut, so the peak here is one chunk rather than the intermediate splits an eager
-        # chunker builds for the whole body (a 45 MB one cost ~130 MB live before #3756).
-        for chunk in fact_extraction.iter_chunks(
-            content.content,
-            chunk_size,
-            structured_chunk_size=structured_chunk_size,
-            max_attachments_per_chunk=max_attachments_per_chunk,
-        ):
-            all_pre_chunks.append(chunk)
-            chunk_to_content.append(content_idx)
+    all_pre_chunks, chunk_to_content = await _chunk_contents_for_retain(contents, config, llm_config=llm_config)
 
     # Memory: after chunking, the original content bodies in RetainContent are
     # no longer needed (all_pre_chunks holds the working set). Clear them so
@@ -3075,6 +3057,7 @@ async def _streaming_retain_batch(
                 observation_scopes=source.observation_scopes,
                 context_before=before,
                 context_after=after,
+                pre_chunks=[chunk_text],
             )
             # Attribute this chunk's extraction LLM call to its document, so the
             # trace row carries document_id (a document accrues one such trace
@@ -4218,7 +4201,12 @@ async def _try_delta_retain(
     # `contents` — see the gate in `retain_batch`.
     step_start = time.perf_counter()
     _diff_contents = [RetainContent(content=delta_full_body)] if delta_full_body is not None else contents
-    new_chunks_with_contents = _chunk_contents_for_delta(_diff_contents, config)
+    strategy = str(getattr(config, "retain_chunk_strategy", "mechanical") or "mechanical").lower()
+    if strategy != "mechanical" or any(c.pre_chunks is not None for c in _diff_contents):
+        _delta_chunks, _ = await _chunk_contents_for_retain(_diff_contents, config, llm_config=llm_config)
+        new_chunks_with_contents = {i: text for i, text in enumerate(_delta_chunks)}
+    else:
+        new_chunks_with_contents = _chunk_contents_for_delta(_diff_contents, config)
     log_buffer.append(
         f"[delta] Chunked new content: {len(new_chunks_with_contents)} chunks in {time.perf_counter() - step_start:.3f}s"
     )
@@ -4950,9 +4938,85 @@ def _build_contents(
             tags=merged_tags,
             attachment_filenames=item.get("attachment_filenames") or {},
             observation_scopes=item.get("observation_scopes"),
+            pre_chunks=item.get("pre_chunks"),
         )
         contents.append(content)
     return contents
+
+
+def _build_semantic_boundary_scorer(strategy: str, config, llm_config: Any):
+    """Instantiate the semantic chunk boundary scorer configured for ``strategy``."""
+    from .semantic_chunking import DecisionModelBoundaryScorer, LLMBoundaryScorer
+
+    if strategy == "semantic_decision":
+        retain_dm_cfg = getattr(config, "retain_decision_model_config", None)
+        dm_cfg = retain_dm_cfg() if callable(retain_dm_cfg) else None
+        if dm_cfg is None:
+            return None
+        from ..decision_model import DecisionModel
+
+        return DecisionModelBoundaryScorer(DecisionModel.from_config(dm_cfg))
+    if strategy == "semantic_llm" and llm_config is not None:
+        return LLMBoundaryScorer(llm_config)
+    return None
+
+
+async def _chunk_contents_for_retain(
+    contents: list[RetainContent],
+    config,
+    *,
+    llm_config: Any = None,
+) -> tuple[list[str], list[int]]:
+    """Chunk retain contents via pre_chunks, mechanical splitting, or semantic boundary scoring."""
+    from .semantic_chunking import semantic_chunk_document
+
+    chunk_size = config.retain_chunk_size
+    structured_chunk_size = config.retain_structured_chunk_size
+    max_attachments_per_chunk = config.retain_max_attachments_per_chunk
+    strategy = str(getattr(config, "retain_chunk_strategy", "mechanical") or "mechanical").lower()
+
+    scorer = None
+    if strategy != "mechanical":
+        scorer = _build_semantic_boundary_scorer(strategy, config, llm_config)
+        if scorer is None:
+            logger.warning(
+                "retain_chunk_strategy=%r selected but no boundary scorer client is configured; "
+                "falling back to mechanical chunking",
+                strategy,
+            )
+
+    all_pre_chunks: list[str] = []
+    chunk_to_content: list[int] = []
+    for content_idx, content in enumerate(contents):
+        if content.pre_chunks is not None:
+            for chunk in content.pre_chunks:
+                if chunk:
+                    all_pre_chunks.append(chunk)
+                    chunk_to_content.append(content_idx)
+            continue
+        if scorer is not None:
+            sem_chunks = await semantic_chunk_document(
+                content.content,
+                scorer=scorer,
+                min_chars=int(getattr(config, "retain_chunk_min_chars", 250)),
+                hard_max_chars=int(getattr(config, "retain_chunk_max_chars", 4500)),
+                split_threshold=float(getattr(config, "retain_chunk_split_threshold", 0.55)),
+                separate_frontmatter=bool(getattr(config, "retain_chunk_separate_frontmatter", True)),
+            )
+            for sc in sem_chunks:
+                if sc.text:
+                    all_pre_chunks.append(sc.text)
+                    chunk_to_content.append(content_idx)
+            continue
+        for chunk in fact_extraction.iter_chunks(
+            content.content,
+            chunk_size,
+            structured_chunk_size=structured_chunk_size,
+            max_attachments_per_chunk=max_attachments_per_chunk,
+        ):
+            all_pre_chunks.append(chunk)
+            chunk_to_content.append(content_idx)
+    return all_pre_chunks, chunk_to_content
 
 
 def _chunk_contents_for_delta(contents: list[RetainContent], config) -> dict[int, str]:
@@ -5019,6 +5083,7 @@ def _build_delta_contents(
             # Unchanged neighbours too: an appended reply must see the turn it answers (#6645).
             context_before=new_chunks_with_contents.get(original_chunk_idx - 1, ""),
             context_after=new_chunks_with_contents.get(original_chunk_idx + 1, ""),
+            pre_chunks=[chunk_text],
         )
         delta_contents.append(delta_content)
         delta_chunk_map[len(delta_contents) - 1] = original_chunk_idx

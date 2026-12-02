@@ -979,6 +979,11 @@ ENV_LLM_DEBUG_DUMP_4XX = "HINDSIGHT_API_LLM_DEBUG_DUMP_4XX"
 ENV_RETAIN_MAX_COMPLETION_TOKENS = "HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"
 ENV_RETAIN_CHUNK_SIZE = "HINDSIGHT_API_RETAIN_CHUNK_SIZE"
 ENV_RETAIN_STRUCTURED_CHUNK_SIZE = "HINDSIGHT_API_RETAIN_STRUCTURED_CHUNK_SIZE"
+ENV_RETAIN_CHUNK_STRATEGY = "HINDSIGHT_API_RETAIN_CHUNK_STRATEGY"
+ENV_RETAIN_CHUNK_MIN_CHARS = "HINDSIGHT_API_RETAIN_CHUNK_MIN_CHARS"
+ENV_RETAIN_CHUNK_MAX_CHARS = "HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS"
+ENV_RETAIN_CHUNK_SPLIT_THRESHOLD = "HINDSIGHT_API_RETAIN_CHUNK_SPLIT_THRESHOLD"
+ENV_RETAIN_CHUNK_SEPARATE_FRONTMATTER = "HINDSIGHT_API_RETAIN_CHUNK_SEPARATE_FRONTMATTER"
 ENV_RETAIN_CHUNK_CONTEXT_TOKENS = "HINDSIGHT_API_RETAIN_CHUNK_CONTEXT_TOKENS"
 ENV_RETAIN_EXTRACT_CAUSAL_LINKS = "HINDSIGHT_API_RETAIN_EXTRACT_CAUSAL_LINKS"
 ENV_RETAIN_OPTIONAL_FACT_DIMENSIONS = "HINDSIGHT_API_RETAIN_OPTIONAL_FACT_DIMENSIONS"
@@ -2106,6 +2111,12 @@ DEFAULT_BANK_STATS_CACHE_MAX_ENTRIES = 1024  # LRU bound across (schema, bank) k
 # Retain settings
 DEFAULT_RETAIN_MAX_COMPLETION_TOKENS = 64000  # Max tokens for fact extraction LLM call
 DEFAULT_RETAIN_CHUNK_SIZE = 3000  # Max chars per chunk for fact extraction
+RETAIN_CHUNK_STRATEGIES = ("mechanical", "semantic_decision", "semantic_llm")
+DEFAULT_RETAIN_CHUNK_STRATEGY = "mechanical"
+DEFAULT_RETAIN_CHUNK_MIN_CHARS = 250
+DEFAULT_RETAIN_CHUNK_MAX_CHARS = 4500
+DEFAULT_RETAIN_CHUNK_SPLIT_THRESHOLD = 0.55
+DEFAULT_RETAIN_CHUNK_SEPARATE_FRONTMATTER = True
 # Tokens of each neighbouring chunk shown to extraction as read-only context (0 = off, #6645)
 DEFAULT_RETAIN_CHUNK_CONTEXT_TOKENS = 0
 DEFAULT_RETAIN_EXTRACT_CAUSAL_LINKS = True  # Extract causal links between facts
@@ -2886,6 +2897,16 @@ def _parse_optional_choice(name: str, raw: str | None, allowed: frozenset[str]) 
     if normalized not in allowed:
         values = ", ".join(sorted(allowed))
         raise ValueError(f"{name} must be one of {values}, got {raw!r}")
+    return normalized
+
+
+def _validate_retain_chunk_strategy(strategy: str) -> str:
+    """Validate and normalize retain chunking strategy."""
+    normalized = (strategy or DEFAULT_RETAIN_CHUNK_STRATEGY).strip().lower()
+    if normalized not in RETAIN_CHUNK_STRATEGIES:
+        raise ValueError(
+            f"{ENV_RETAIN_CHUNK_STRATEGY} must be one of {', '.join(RETAIN_CHUNK_STRATEGIES)}, got {strategy!r}"
+        )
     return normalized
 
 
@@ -4633,6 +4654,12 @@ class HindsightConfig:
     consolidation_decision_model_api_key: str | None = None
     consolidation_decision_model_model: str | None = None
     consolidation_decision_model_base_url: str | None = None
+    # Opt-in variable-size semantic chunking settings (default preserves mechanical splitting)
+    retain_chunk_strategy: str = DEFAULT_RETAIN_CHUNK_STRATEGY
+    retain_chunk_min_chars: int = DEFAULT_RETAIN_CHUNK_MIN_CHARS
+    retain_chunk_max_chars: int = DEFAULT_RETAIN_CHUNK_MAX_CHARS
+    retain_chunk_split_threshold: float = DEFAULT_RETAIN_CHUNK_SPLIT_THRESHOLD
+    retain_chunk_separate_frontmatter: bool = DEFAULT_RETAIN_CHUNK_SEPARATE_FRONTMATTER
     # Knowledge banks (static, server-level: one embedding space per server)
     kb_embeddings_provider: str = DEFAULT_KB_EMBEDDINGS_PROVIDER
     kb_embeddings_model: str | None = None  # None: the provider's default
@@ -5184,15 +5211,34 @@ class HindsightConfig:
         _validate_retain_chunking_int(ENV_RETAIN_ATTACHMENT_MAX_SIZE_MB, self.retain_attachment_max_size_mb)
         _validate_retain_chunking_int(ENV_RETAIN_ATTACHMENT_MAX_COUNT, self.retain_attachment_max_count)
 
+        self.retain_chunk_strategy = _validate_retain_chunk_strategy(self.retain_chunk_strategy)
+        if self.retain_chunk_strategy != "mechanical":
+            _validate_retain_chunking_int(ENV_RETAIN_CHUNK_MIN_CHARS, self.retain_chunk_min_chars)
+            _validate_retain_chunking_int(ENV_RETAIN_CHUNK_MAX_CHARS, self.retain_chunk_max_chars)
+            if self.retain_chunk_min_chars > self.retain_chunk_max_chars:
+                raise ValueError(
+                    f"{ENV_RETAIN_CHUNK_MIN_CHARS} ({self.retain_chunk_min_chars}) cannot exceed "
+                    f"{ENV_RETAIN_CHUNK_MAX_CHARS} ({self.retain_chunk_max_chars})"
+                )
+
+        effective_retain_chunk_size = (
+            max(self.retain_chunk_size, self.retain_chunk_max_chars)
+            if self.retain_chunk_strategy != "mechanical"
+            else self.retain_chunk_size
+        )
         validate_retain_completion_token_budget(
             llm_provider=self.llm_provider,
             retain_max_completion_tokens=self.retain_max_completion_tokens,
-            retain_chunk_size=self.retain_chunk_size,
+            retain_chunk_size=effective_retain_chunk_size,
             retain_llm_model=self.retain_llm_model,
             llm_model=self.llm_model,
             retain_llm_provider=self.retain_llm_provider,
             retain_max_completion_tokens_name="HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS",
-            retain_chunk_size_name="HINDSIGHT_API_RETAIN_CHUNK_SIZE",
+            retain_chunk_size_name=(
+                ENV_RETAIN_CHUNK_MAX_CHARS
+                if self.retain_chunk_strategy != "mechanical" and self.retain_chunk_max_chars > self.retain_chunk_size
+                else "HINDSIGHT_API_RETAIN_CHUNK_SIZE"
+            ),
         )
 
         # Warn if local ML dependencies are missing when configured.
@@ -6250,6 +6296,18 @@ class HindsightConfig:
                 ENV_RETAIN_STRUCTURED_CHUNK_SIZE,
                 os.getenv(ENV_RETAIN_STRUCTURED_CHUNK_SIZE),
             ),
+            retain_chunk_strategy=_validate_retain_chunk_strategy(
+                os.getenv(ENV_RETAIN_CHUNK_STRATEGY, DEFAULT_RETAIN_CHUNK_STRATEGY)
+            ),
+            retain_chunk_min_chars=int(os.getenv(ENV_RETAIN_CHUNK_MIN_CHARS, str(DEFAULT_RETAIN_CHUNK_MIN_CHARS))),
+            retain_chunk_max_chars=int(os.getenv(ENV_RETAIN_CHUNK_MAX_CHARS, str(DEFAULT_RETAIN_CHUNK_MAX_CHARS))),
+            retain_chunk_split_threshold=float(
+                os.getenv(ENV_RETAIN_CHUNK_SPLIT_THRESHOLD, str(DEFAULT_RETAIN_CHUNK_SPLIT_THRESHOLD))
+            ),
+            retain_chunk_separate_frontmatter=_parse_boolean_env(
+                ENV_RETAIN_CHUNK_SEPARATE_FRONTMATTER,
+                DEFAULT_RETAIN_CHUNK_SEPARATE_FRONTMATTER,
+            ),
             retain_chunk_context_tokens=int(
                 os.getenv(ENV_RETAIN_CHUNK_CONTEXT_TOKENS, str(DEFAULT_RETAIN_CHUNK_CONTEXT_TOKENS))
             ),
@@ -6955,6 +7013,38 @@ class HindsightConfig:
             max_request_tokens=max_request_tokens,
             tokenizer=tokenizer,
             vision=self.decision_model_vision,
+        )
+
+    def retain_decision_model_config(self) -> DecisionModelConfig | None:
+        """Build a :class:`DecisionModelConfig` for retain semantic chunking from global decision settings."""
+        provider = (self.decision_model_provider or DEFAULT_DECISION_MODEL_PROVIDER).lower()
+        if provider == "none" or provider not in DECISION_MODEL_PROVIDERS:
+            return None
+        defaults = DECISION_MODEL_PROVIDER_DEFAULTS[provider]
+        base_url = self.decision_model_base_url or defaults.base_url
+        api_key = self.decision_model_api_key
+        if not api_key and provider == "hindsight":
+            from .engine.providers.cloud_auth import saved_api_key
+
+            api_key = saved_api_key()
+        if not api_key or not base_url:
+            return None
+        if self.decision_model_max_request_tokens:
+            max_request_tokens: int | None = self.decision_model_max_request_tokens
+        elif defaults.default_url_fits_requests and base_url.rstrip("/") == defaults.base_url:
+            max_request_tokens = None
+        else:
+            max_request_tokens = defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+        return DecisionModelConfig(
+            provider=provider,
+            api_key=api_key,
+            model=self.decision_model_model or defaults.model,
+            base_url=base_url,
+            timeout=self.decision_model_timeout,
+            max_concurrent=self.decision_model_max_concurrent,
+            max_request_tokens=max_request_tokens,
+            tokenizer=self.decision_model_tokenizer or defaults.tokenizer,
+            vision=False,
         )
 
     def log_config(self) -> None:

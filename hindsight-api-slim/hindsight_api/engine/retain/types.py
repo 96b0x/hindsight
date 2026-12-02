@@ -198,6 +198,10 @@ class RetainContent:
     #: streaming and delta paths; trimmed to ``retain_chunk_context_tokens`` at prompt time.
     context_before: str = ""
     context_after: str = ""
+    #: Optional pre-segmented chunk strings produced up front (e.g. semantic or
+    #: streaming retain chunks). Downstream extractors keep these intact rather than
+    #: re-splitting at ``retain_chunk_size``.
+    pre_chunks: list[str] | None = None
 
     def __post_init__(self) -> None:
         # Drop null-valued metadata keys (issue #3209): the retain API accepts

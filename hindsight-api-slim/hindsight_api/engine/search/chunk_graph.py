@@ -45,6 +45,7 @@ class ChunkNode:
     heading: str
     text: str
     parent_dir: str = ""
+    chunk_type: str = "body"
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,27 @@ def extract_explicit_references(text: str) -> set[str]:
     return refs
 
 
+def _extract_frontmatter_anchor(node: ChunkNode) -> str:
+    """Return a compact front-matter metadata summary when ``node`` holds YAML/TOML front matter."""
+    raw = (node.text or "").strip()
+    if not raw:
+        return ""
+    if node.chunk_type == "frontmatter":
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and ln.strip() not in ("---", "...", "+++")]
+        return " ".join(lines)[:400]
+    if node.chunk_index == 0 and (raw.startswith("---\n") or raw.startswith("---\r\n") or raw.startswith("+++\n")):
+        first_fence = raw.splitlines()[0].strip()
+        close_tokens = ("---", "...") if first_fence == "---" else ("+++",)
+        collected: list[str] = []
+        for ln in raw.splitlines()[1:]:
+            s = ln.strip()
+            if s in close_tokens:
+                return " ".join(collected)[:400] if collected else ""
+            if s:
+                collected.append(s)
+    return ""
+
+
 class ChunkGraph:
     """In-memory sparse graph over document chunks supporting 1-hop bridge lookup and selective expansion."""
 
@@ -100,6 +122,7 @@ class ChunkGraph:
         edges: dict[str, list[ChunkEdge]],
         doc_neighbors: dict[str, dict[str, tuple[str, float]]],
         dir_docs: dict[str, list[str]],
+        doc_frontmatter: dict[str, str] | None = None,
     ) -> None:
         self.nodes_by_id = nodes_by_id
         self.doc_sections = doc_sections
@@ -109,6 +132,7 @@ class ChunkGraph:
         self.edges = edges
         self.doc_neighbors = doc_neighbors
         self.dir_docs = dir_docs
+        self.doc_frontmatter = dict(doc_frontmatter or {})
 
     def stats(self) -> dict[str, int]:
         """Return aggregate graph size metrics (safe for logs/reports, zero content leakage)."""
@@ -482,9 +506,13 @@ def build_chunk_graph(
     total_secs = max(1, len(nodes_by_id))
     idf_weights = {tok: math.log((total_secs + 1.0) / (freq + 1.0)) + 1.0 for tok, freq in sec_df.items()}
 
+    doc_frontmatter: dict[str, str] = {}
     doc_tokens: dict[str, frozenset[str]] = {}
     for doc_id, secs in doc_sections.items():
         secs.sort(key=lambda n: (n.chunk_index, n.chunk_id))
+        fm_summary = _extract_frontmatter_anchor(secs[0]) if secs else ""
+        if fm_summary:
+            doc_frontmatter[doc_id] = fm_summary
         dtoks = frozenset(doc_tokens_mut[doc_id])
         doc_tokens[doc_id] = dtoks
         for tok in dtoks:
@@ -561,6 +589,7 @@ def build_chunk_graph(
         edges=dict(edges),
         doc_neighbors=dict(doc_neighbors),
         dir_docs=dict(dir_docs),
+        doc_frontmatter=doc_frontmatter,
     )
 
 
@@ -634,7 +663,11 @@ class LexicalGraphStage1CrossEncoder(CrossEncoderModel):
                     else (meta.normalized_doc or meta.document_id if meta is not None else None)
                 )
                 doc_ids.append(doc_id)
-                full_str = f"{doc_id or ''} {text}"
+                fm_anchor = self._chunk_graph.doc_frontmatter.get(doc_id, "") if (self._chunk_graph and doc_id) else ""
+                if fm_anchor and fm_anchor not in text:
+                    full_str = f"{doc_id or ''} {fm_anchor} {text}"
+                else:
+                    full_str = f"{doc_id or ''} {text}"
                 docs_text.append(full_str)
                 toks_list = tokenize_terms(full_str)
                 cand_tok_lens.append(len(toks_list))
