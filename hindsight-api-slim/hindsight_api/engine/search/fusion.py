@@ -2,6 +2,8 @@
 Helper functions for hybrid search (semantic + BM25 + graph).
 """
 
+import math
+from collections import defaultdict
 from dataclasses import fields, replace
 
 from .types import ArmScores, MergedCandidate, RetrievalResult
@@ -195,3 +197,48 @@ def interleave_fusion(result_lists: list[list[RetrievalResult]]) -> list[MergedC
         )
         for pos, doc_id in enumerate(ordered_ids)
     ]
+
+
+def collapse_chunk_duplicates(
+    candidates: list[MergedCandidate],
+    *,
+    max_per_chunk: int = 2,
+    multi_fact_bonus: float = 0.08,
+) -> list[MergedCandidate]:
+    """Collapse per-chunk fact fan-out before reranker trimming while rewarding multi-fact support.
+
+    Variable-size semantic chunks naturally contain more sentences than short fixed chunks and can
+    produce many sibling memory units under the same ``chunk_id``. Keeping all sibling facts in
+    ``merged_candidates`` lets one chatty document crowd out distinct chunks before reranking.
+    """
+    if max_per_chunk <= 0 or not candidates:
+        return list(candidates)
+
+    chunk_totals: dict[str, int] = defaultdict(int)
+    for cand in candidates:
+        cid = cand.retrieval.chunk_id
+        if cid:
+            chunk_totals[cid] += 1
+
+    ordered = sorted(candidates, key=lambda c: c.rrf_score, reverse=True)
+    chunk_kept: dict[str, int] = defaultdict(int)
+    collapsed: list[MergedCandidate] = []
+
+    for cand in ordered:
+        cid = cand.retrieval.chunk_id
+        if not cid:
+            collapsed.append(cand)
+            continue
+        seen = chunk_kept[cid]
+        if seen >= max_per_chunk:
+            continue
+        chunk_kept[cid] = seen + 1
+        if seen == 0 and multi_fact_bonus > 0.0 and chunk_totals[cid] > 1 and cand.rrf_score > 0.0:
+            bonus = cand.rrf_score * multi_fact_bonus * math.log1p(chunk_totals[cid] - 1)
+            collapsed.append(replace(cand, rrf_score=cand.rrf_score + bonus))
+        else:
+            collapsed.append(cand)
+
+    collapsed.sort(key=lambda c: c.rrf_score, reverse=True)
+    return collapsed
+
