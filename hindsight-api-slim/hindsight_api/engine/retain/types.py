@@ -136,6 +136,9 @@ class RetainContentDict(TypedDict, total=False):
             is already stored (optional, default False). Internal — set by
             ``reprocess_document``, not accepted on the public retain API. See
             ``retain_batch`` for the two skips it suppresses.
+        pre_chunks: Pre-computed text chunks for this content item (optional). When
+            supplied, retain preserves these chunk boundaries instead of re-splitting
+            ``content``.
     """
 
     content: str  # Required
@@ -151,6 +154,7 @@ class RetainContentDict(TypedDict, total=False):
     )  # Observation scopes for consolidation
     update_mode: Literal["replace", "append"]
     force_reextract: bool
+    pre_chunks: list[str]
 
 
 @dataclass

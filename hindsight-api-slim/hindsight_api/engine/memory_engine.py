@@ -1493,7 +1493,16 @@ def _iter_raw_sub_batches(
 
     for original_idx, item in enumerate(contents):
         content_str = item.get("content", "") or ""
-        item_tokens = count_tokens(content_str)
+        raw_pre_chunks = item.get("pre_chunks")
+        item_pre_chunks = (
+            [c for c in raw_pre_chunks if isinstance(c, str) and c]
+            if isinstance(raw_pre_chunks, list) and raw_pre_chunks
+            else None
+        )
+        if item_pre_chunks:
+            item_tokens = sum(count_tokens(c) for c in item_pre_chunks) or count_tokens(content_str)
+        else:
+            item_tokens = count_tokens(content_str)
 
         if item_tokens > tokens_per_batch:
             # Oversized single item: flush anything in flight, then emit runs of
@@ -1508,6 +1517,29 @@ def _iter_raw_sub_batches(
             pending = _flush()
             if pending is not None:
                 yield pending
+            _append_base = (append_base_text or {}).get(str(item.get("document_id") or ""))
+            full_document_body = (
+                append_document_body(_append_base, content_str)
+                if _append_base and item.get("update_mode") == "append"
+                else content_str
+            )
+            if item_pre_chunks:
+                # Caller-supplied or semantic pre_chunks already define atomic chunk
+                # boundaries; slice them directly into disjoint runs so sub-batches
+                # never replay all pre_chunks or drift chunk_count.
+                for run in _pack_native_chunks(iter(item_pre_chunks), tokens_per_batch):
+                    chunk_item = cast(
+                        RetainContentDict,
+                        {**item, "content": "\n\n".join(run), "pre_chunks": list(run)},
+                    )
+                    yield _RawSubBatch(
+                        contents=[chunk_item],
+                        origins=[original_idx],
+                        full_document_body=full_document_body,
+                        chunk_count=len(run),
+                    )
+                continue
+
             # Cursor into `content_str` for `_span_of_native_chunks`. Runs arrive in document
             # order and only ever move forward, so one cursor serves them all and the document is
             # scanned once rather than per run.
@@ -1519,19 +1551,6 @@ def _iter_raw_sub_batches(
             # cannot advance), so retrying costs a full scan per run. One miss settles it; the
             # rejoin is what handles those shapes anyway.
             span_locatable = True
-            # What every slice of this item reports as the document's body — it is what lands in
-            # `documents.original_text`. For a replace the item IS the document. For an APPEND it
-            # is only the new tail, and the body the retain actually produces is the stored
-            # document with that tail on it (orchestrator.retain_batch prepends it). Reporting the
-            # tail alone truncated the document to it: every earlier turn vanished from
-            # `original_text`, and the NEXT append then diffed against the truncated body and
-            # tombstoned the facts of the content it no longer contained (#3989).
-            _append_base = (append_base_text or {}).get(str(item.get("document_id") or ""))
-            full_document_body = (
-                append_document_body(_append_base, content_str)
-                if _append_base and item.get("update_mode") == "append"
-                else content_str
-            )
             for run in _pack_native_chunks(_chunks_of(content_str), tokens_per_batch):
                 # Prefer the ORIGINAL span over a guessed rejoin: it carries whatever separators
                 # the document actually used, so it reconstructs runs the guessing cannot. Verified
@@ -1572,7 +1591,7 @@ def _iter_raw_sub_batches(
         current_batch.append(item)
         current_batch_origins.append(original_idx)
         current_batch_tokens += item_tokens
-        current_batch_chunks += sum(1 for _ in _chunks_of(content_str))
+        current_batch_chunks += len(item_pre_chunks) if item_pre_chunks else sum(1 for _ in _chunks_of(content_str))
 
     pending = _flush()
     if pending is not None:
@@ -8003,13 +8022,42 @@ class MemoryEngine(MemoryEngineInterface):
                         )
                     )
 
+            contents_for_split = contents
+            if getattr(retain_config, "retain_chunk_strategy", "mechanical") != "mechanical":
+                # Semantic chunking must run once before sub-batch splitting so sub-batches
+                # slice exact semantic boundaries without drifting chunk_offsets or re-scoring.
+                from .retain import orchestrator
+                from .retain.types import RetainContent
+
+                retain_llm_base = getattr(self, "_retain_llm_config", None)
+                retain_llm = (
+                    retain_llm_base.with_config(retain_config, bank_id=bank_id, operation="retain")
+                    if retain_llm_base is not None
+                    else None
+                )
+                split_items: list[RetainContentDict] = []
+                for item in contents:
+                    copied_item: dict[str, Any] = dict(item)
+                    raw_pc = copied_item.get("pre_chunks")
+                    has_pc = isinstance(raw_pc, list) and any(isinstance(c, str) and c for c in raw_pc)
+                    if not has_pc:
+                        item_chunks, _ = await orchestrator._chunk_contents_for_retain(
+                            [RetainContent(content=str(item.get("content", "") or ""))],
+                            retain_config,
+                            llm_config=retain_llm,
+                        )
+                        if item_chunks:
+                            copied_item["pre_chunks"] = item_chunks
+                    split_items.append(cast(RetainContentDict, copied_item))
+                contents_for_split = split_items
+
             # Streamed, not collected: the slices are the document cut up, and holding
             # them all costs a second copy of it for the whole retain (#3756). Each is
             # screened, hashed and flagged as it arrives; ``is_last`` comes from a
             # one-item lookahead inside the generator, because there is no length to
             # compare ``i`` against any more.
             sub_batch_stream = iter_sub_batches(
-                contents,
+                contents_for_split,
                 tokens_per_batch,
                 chunk_size=chunking_config.chunk_size,
                 structured_chunk_size=chunking_config.structured_chunk_size,
