@@ -451,6 +451,11 @@ def _build_embedded_profile_env(config: dict[str, Any], *, llm_api_key: str | No
         ("decision_model_model", "HINDSIGHT_API_DECISION_MODEL_MODEL"),
         ("decision_model_base_url", "HINDSIGHT_API_DECISION_MODEL_BASE_URL"),
         ("reranker_provider", "HINDSIGHT_API_RERANKER_PROVIDER"),
+        ("recall_decision_model_min_top1", "HINDSIGHT_API_RECALL_DECISION_MODEL_MIN_TOP1"),
+        ("recall_decision_model_tail_floor", "HINDSIGHT_API_RECALL_DECISION_MODEL_TAIL_FLOOR"),
+        ("recall_decision_model_rel_ratio", "HINDSIGHT_API_RECALL_DECISION_MODEL_REL_RATIO"),
+        ("recall_max_chunks", "HINDSIGHT_API_RECALL_MAX_CHUNKS"),
+        ("recall_top_chunk_max_tokens", "HINDSIGHT_API_RECALL_TOP_CHUNK_MAX_TOKENS"),
     )
     for cfg_key, env_key in optional_str_map:
         val = config.get(cfg_key)
@@ -460,6 +465,9 @@ def _build_embedded_profile_env(config: dict[str, Any], *, llm_api_key: str | No
     for cfg_key, env_key in (
         ("retain_chunk_separate_frontmatter", "HINDSIGHT_API_RETAIN_CHUNK_SEPARATE_FRONTMATTER"),
         ("recall_stitch_adjacent_chunks", "HINDSIGHT_API_RECALL_STITCH_ADJACENT_CHUNKS"),
+        ("recall_decision_model_calibrated_scores", "HINDSIGHT_API_RECALL_DECISION_MODEL_CALIBRATED_SCORES"),
+        ("recall_decision_model_prune", "HINDSIGHT_API_RECALL_DECISION_MODEL_PRUNE"),
+        ("recall_decision_model_dedup", "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP"),
     ):
         if cfg_key in config and config.get(cfg_key) is not None and config.get(cfg_key) != "":
             env_values[env_key] = _bool_env_str(config.get(cfg_key))

@@ -157,3 +157,16 @@ def test_an_endpoint_that_fits_requests_gets_every_text_whole():
     assert rerank.state(long).endswith(long)
     assert [q.memory for q in rerank.questions([long])] == [long]
     assert rerank.split("m", "s", {f"q{i}": {"text": long} for i in range(3)}) == [["q0", "q1", "q2"]]
+
+
+def test_calibrated_scores_two_tier_pruning():
+    """Calibrated Noul probabilities reject weak pools and keep secondary multi-fact evidence."""
+    words = decision_rerank_interface.DecisionRerank(count=lambda t: len(t.split()), truncate=lambda t, n: t)
+    # Without prune, raw probabilities pass through untouched.
+    assert words.calibrated_scores([0.45, 0.30, None]) == [0.45, 0.30, 0.0]
+    # Weak pool below min_top1 (0.55) drops everything cleanly to 0.0.
+    assert words.calibrated_scores([0.51, 0.39, 0.36], prune=True) == [0.0, 0.0, 0.0]
+    # Strong pool keeps multi-fact evidence above max(0.35, 0.45 * best) and drops tail noise.
+    assert words.calibrated_scores([0.76, 0.55, 0.48, 0.30], prune=True) == [0.76, 0.55, 0.48, 0.0]
+    # High best raises relative cutoff to 0.45 * 0.96 = 0.432.
+    assert words.calibrated_scores([0.96, 0.50, 0.40], prune=True) == [0.96, 0.50, 0.0]

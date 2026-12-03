@@ -248,3 +248,51 @@ def test_single_hop_structured_compiler_renders_sections_and_skips_llm(monkeypat
     assert "## Deep sources available" in compiled.text
     # Soft per-doc cap=2 prioritizes M0004 from a 2nd doc over 3rd fragment M0003 from topics/stack.md
     assert compiled.selected_ids == ("M0001", "M0002", "M0004")
+
+
+def test_compact_provenance_and_max_chunks():
+    from hindsight_hermes.compiler import SourceChunk
+
+    candidates = [
+        MemoryCandidate(
+            candidate_id="M0001",
+            memory_id="mem-uuid-1",
+            text="Memory sync runs hourly.",
+            memory_type="world",
+            document_id="topics/sync.md",
+            context="topics/sync.md",
+            chunk_id="chk-1",
+            source_fact_ids=("fact-uuid-a", "fact-uuid-b"),
+            metadata={
+                "sha256": "deadbeef" * 8,
+                "size_bytes": 1234,
+                "imported_at_utc": "2026-12-01T00:00:00Z",
+                "mtime_utc": "2026-12-01T00:00:00Z",
+                "hermes_memory_root": "/hidden/root",
+                "file_kind": "markdown",
+                "ext": ".md",
+                "source_system": "importer",
+                "canonical_path": "topics/sync.md",
+                "hermes_relative_path": "topics/sync.md",
+                "canonical_uri": "hermes-memory://topics/sync.md",
+                "memory_layer": "topic",
+                "status": "current",
+                "related": "cron/openclaw_sync",
+            },
+        ),
+    ]
+    chunks = [SourceChunk(chunk_id=f"chk-{i}", text=f"Chunk body {i}", chunk_index=i - 1) for i in range(1, 5)]
+    compiled = render_structured_memory_context(
+        candidates,
+        chunks=chunks,
+        current_query="status",
+        compact_provenance=True,
+        max_chunks=1,
+    )
+    assert compiled is not None
+    for stripped in ("deadbeef", "size_bytes", "hermes_memory_root", "mem-uuid-1", "fact-uuid-a"):
+        assert stripped not in compiled.text
+    for kept in ("topics/sync.md", "hermes-memory://topics/sync.md", "memory_layer", "cron/openclaw_sync"):
+        assert kept in compiled.text
+    assert "Chunk body 1" in compiled.text
+    assert "Chunk body 2" not in compiled.text
