@@ -91,6 +91,11 @@ MAX_REQUEST_TOKENS = 26_000
 PRUNE_BELOW = 0.2
 PRUNE_BELOW_BEST = 0.4
 
+# Calibrated pointwise scoring & two-tier pruning (lenient admission + tail trim).
+CALIBRATED_MIN_TOP1 = 0.55
+CALIBRATED_TAIL_FLOOR = 0.35
+CALIBRATED_REL_RATIO = 0.45
+
 # Dedup, opt-in: dropping a candidate that repeats one ranked above it. It needs both memories
 # in one question, and which pairs matter is only known once the ranking answers are in, so it
 # is a second request, after the ranking one. Among the candidates still in the pool, a pair is
@@ -375,6 +380,32 @@ class DecisionRerank:
         floor = max(PRUNE_BELOW, PRUNE_BELOW_BEST * best)
         scores = DecisionRerank.scores(answers, order_prior)
         return [score if score == 1.0 or (answer or 0.0) >= floor else 0.0 for answer, score in zip(answers, scores)]
+
+    @staticmethod
+    def calibrated_scores(
+        answers: Sequence[float | None],
+        *,
+        prune: bool = False,
+        min_top1: float = CALIBRATED_MIN_TOP1,
+        tail_floor: float = CALIBRATED_TAIL_FLOOR,
+        rel_ratio: float = CALIBRATED_REL_RATIO,
+    ) -> list[float]:
+        """Return calibrated [0, 1] Noul probabilities instead of rank positions.
+
+        When ``prune=True``, uses a two-tier filter:
+        1. Query-level admission: if the strongest candidate is below ``min_top1``,
+           drop the entire pool to 0.0 so off-topic queries inject nothing.
+        2. Fact-level tail filter: keep candidates >= ``max(tail_floor, rel_ratio * best)``
+           so secondary supporting facts stay without tail noise.
+        """
+        raws = [max(0.0, min(1.0, float(answer or 0.0))) for answer in answers]
+        if not prune:
+            return raws
+        best = max(raws, default=0.0)
+        if best < min_top1:
+            return [0.0] * len(raws)
+        floor = max(tail_floor, rel_ratio * best)
+        return [raw if raw >= floor else 0.0 for raw in raws]
 
     def repeat_questions(
         self,

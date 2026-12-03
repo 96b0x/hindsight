@@ -23,7 +23,12 @@ import numpy as np
 
 from ..cross_encoder import CrossEncoderModel
 from ..decision_model import DecisionModel, DecisionQuestion
-from ..decision_rerank_interface import ALIKE_FROM
+from ..decision_rerank_interface import (
+    ALIKE_FROM,
+    CALIBRATED_MIN_TOP1,
+    CALIBRATED_REL_RATIO,
+    CALIBRATED_TAIL_FLOOR,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +59,10 @@ class DecisionRerankOptions:
 
     prune: bool = False
     dedup: bool = False
+    calibrated_scores: bool = False
+    min_top1: float = CALIBRATED_MIN_TOP1
+    tail_floor: float = CALIBRATED_TAIL_FLOOR
+    rel_ratio: float = CALIBRATED_REL_RATIO
     fact_types: list[str] | None = None
     ids: list[str] | None = None
     embeddings: asyncio.Task[dict[str, np.ndarray] | None] | None = None
@@ -113,7 +122,16 @@ class DecisionModelReranker(CrossEncoderModel):
         state = rerank.state(query, rerank_shared_context.get())
         nouls = await self._judge(query, subset)
         # Stable on the caller's input order, so equal answers keep their RRF order.
-        ranked = rerank.pruned(nouls) if options.prune else rerank.scores(nouls)
+        if options.calibrated_scores:
+            ranked = rerank.calibrated_scores(
+                nouls,
+                prune=options.prune,
+                min_top1=options.min_top1,
+                tail_floor=options.tail_floor,
+                rel_ratio=options.rel_ratio,
+            )
+        else:
+            ranked = rerank.pruned(nouls) if options.prune else rerank.scores(nouls)
         if options.dedup:
             # The second request: its pairs depend on the ranking answers above.
             kinds = [options.fact_types[index] for index in indices] if options.fact_types else None

@@ -838,6 +838,12 @@ ENV_DECISION_MODEL_TOKENIZER = "HINDSIGHT_API_DECISION_MODEL_TOKENIZER"
 ENV_RECALL_DECISION_MODEL_PRUNE = "HINDSIGHT_API_RECALL_DECISION_MODEL_PRUNE"
 ENV_RECALL_DECISION_MODEL_DEDUP = "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP"
 ENV_RECALL_DECISION_MODEL_FALLBACK = "HINDSIGHT_API_RECALL_DECISION_MODEL_FALLBACK"
+ENV_RECALL_DECISION_MODEL_CALIBRATED_SCORES = "HINDSIGHT_API_RECALL_DECISION_MODEL_CALIBRATED_SCORES"
+ENV_RECALL_DECISION_MODEL_MIN_TOP1 = "HINDSIGHT_API_RECALL_DECISION_MODEL_MIN_TOP1"
+ENV_RECALL_DECISION_MODEL_TAIL_FLOOR = "HINDSIGHT_API_RECALL_DECISION_MODEL_TAIL_FLOOR"
+ENV_RECALL_DECISION_MODEL_REL_RATIO = "HINDSIGHT_API_RECALL_DECISION_MODEL_REL_RATIO"
+ENV_RECALL_MAX_CHUNKS = "HINDSIGHT_API_RECALL_MAX_CHUNKS"
+ENV_RECALL_TOP_CHUNK_MAX_TOKENS = "HINDSIGHT_API_RECALL_TOP_CHUNK_MAX_TOKENS"
 
 ENV_VECTOR_EXTENSION = "HINDSIGHT_API_VECTOR_EXTENSION"
 ENV_ANN_ITERATIVE_SCAN = "HINDSIGHT_API_ANN_ITERATIVE_SCAN"
@@ -1896,6 +1902,13 @@ DEFAULT_RECALL_DECISION_MODEL_DEDUP = False
 # Off by default: a recall ranked by the cross-encoder instead is a quieter, worse answer, so a
 # failing decision model fails the recall unless the operator chose the fallback.
 DEFAULT_RECALL_DECISION_MODEL_FALLBACK = False
+# Opt-in calibrated Noul confidence scores + two-tier pruning & top-K chunk headroom.
+DEFAULT_RECALL_DECISION_MODEL_CALIBRATED_SCORES = False
+DEFAULT_RECALL_DECISION_MODEL_MIN_TOP1 = 0.55
+DEFAULT_RECALL_DECISION_MODEL_TAIL_FLOOR = 0.35
+DEFAULT_RECALL_DECISION_MODEL_REL_RATIO = 0.45
+DEFAULT_RECALL_MAX_CHUNKS = 0
+DEFAULT_RECALL_TOP_CHUNK_MAX_TOKENS = 650
 
 
 def _decision_model_env(operation: str, setting: str) -> str:
@@ -4646,6 +4659,12 @@ class HindsightConfig:
     # Server-wide (one reranker serves every bank): when the decision model fails a recall's
     # ranking, rank it with the configured HINDSIGHT_API_RERANKER_* chain instead.
     recall_decision_model_fallback: bool = DEFAULT_RECALL_DECISION_MODEL_FALLBACK
+    recall_decision_model_calibrated_scores: bool = DEFAULT_RECALL_DECISION_MODEL_CALIBRATED_SCORES
+    recall_decision_model_min_top1: float = DEFAULT_RECALL_DECISION_MODEL_MIN_TOP1
+    recall_decision_model_tail_floor: float = DEFAULT_RECALL_DECISION_MODEL_TAIL_FLOOR
+    recall_decision_model_rel_ratio: float = DEFAULT_RECALL_DECISION_MODEL_REL_RATIO
+    recall_max_chunks: int = DEFAULT_RECALL_MAX_CHUNKS
+    recall_top_chunk_max_tokens: int = DEFAULT_RECALL_TOP_CHUNK_MAX_TOKENS
     reflect_decision_model_provider: str | None = None
     reflect_decision_model_api_key: str | None = None
     reflect_decision_model_model: str | None = None
@@ -6150,6 +6169,26 @@ class HindsightConfig:
             ),
             recall_decision_model_fallback=_parse_boolean_env(
                 ENV_RECALL_DECISION_MODEL_FALLBACK, DEFAULT_RECALL_DECISION_MODEL_FALLBACK
+            ),
+            recall_decision_model_calibrated_scores=_parse_boolean_env(
+                ENV_RECALL_DECISION_MODEL_CALIBRATED_SCORES, DEFAULT_RECALL_DECISION_MODEL_CALIBRATED_SCORES
+            ),
+            recall_decision_model_min_top1=float(
+                os.getenv(ENV_RECALL_DECISION_MODEL_MIN_TOP1, str(DEFAULT_RECALL_DECISION_MODEL_MIN_TOP1))
+            ),
+            recall_decision_model_tail_floor=float(
+                os.getenv(ENV_RECALL_DECISION_MODEL_TAIL_FLOOR, str(DEFAULT_RECALL_DECISION_MODEL_TAIL_FLOOR))
+            ),
+            recall_decision_model_rel_ratio=float(
+                os.getenv(ENV_RECALL_DECISION_MODEL_REL_RATIO, str(DEFAULT_RECALL_DECISION_MODEL_REL_RATIO))
+            ),
+            recall_max_chunks=_parse_non_negative_int(
+                ENV_RECALL_MAX_CHUNKS, os.getenv(ENV_RECALL_MAX_CHUNKS), DEFAULT_RECALL_MAX_CHUNKS
+            ),
+            recall_top_chunk_max_tokens=_parse_non_negative_int(
+                ENV_RECALL_TOP_CHUNK_MAX_TOKENS,
+                os.getenv(ENV_RECALL_TOP_CHUNK_MAX_TOKENS),
+                DEFAULT_RECALL_TOP_CHUNK_MAX_TOKENS,
             ),
             # Server
             host=os.getenv(ENV_HOST) or None,

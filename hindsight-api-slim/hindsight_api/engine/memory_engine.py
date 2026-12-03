@@ -698,6 +698,15 @@ from .bank_life import (
 )
 from .bank_templates import apply_default_bank_template_resources, load_default_bank_template_manifest
 from .cross_encoder import RANK_SCORE_PROVIDERS, CrossEncoderModel, recall_log_id
+
+
+def _is_rank_only_provider(provider: str | None) -> bool:
+    """Whether ``provider`` emits pool-relative rank positions rather than calibrated confidences."""
+    if provider == "decision_model" and get_config().recall_decision_model_calibrated_scores:
+        return False
+    return provider in RANK_SCORE_PROVIDERS
+
+
 from .decision_model import DecisionEngineFor, DecisionModel, decision_engine
 from .embeddings import (
     EMBEDDING_MODEL_SETTING,
@@ -10084,7 +10093,7 @@ class MemoryEngine(MemoryEngineInterface):
             min_scores is not None
             and min_scores.reranker is not None
             and reranking == "cross_encoder"
-            and self._cross_encoder_reranker.cross_encoder.primary_provider_name in RANK_SCORE_PROVIDERS
+            and _is_rank_only_provider(self._cross_encoder_reranker.cross_encoder.primary_provider_name)
         ):
             provider = self._cross_encoder_reranker.cross_encoder.primary_provider_name
             raise OperationValidationError(
@@ -11263,7 +11272,7 @@ class MemoryEngine(MemoryEngineInterface):
             # (a clearly-relevant match can score ~0.001 while its *ranking* is right).
             min_reranker = request.min_scores.reranker if request.min_scores else None
             min_final = request.min_scores.final if request.min_scores else None
-            if min_reranker is not None and served_provider in RANK_SCORE_PROVIDERS:
+            if min_reranker is not None and _is_rank_only_provider(served_provider):
                 # Recall entry rejects this floor when the primary scores by rank; getting
                 # here means the chain failed over to such a member. Its scores are rank
                 # positions, so the floor would only keep a fixed share of the pool (#4901).
@@ -11446,6 +11455,13 @@ class MemoryEngine(MemoryEngineInterface):
                     else:
                         chunk_ids_ordered.append(slot.id)
 
+                _chunk_cfg = get_config()
+                _max_chunks = _chunk_cfg.recall_max_chunks
+                _top_chunk_max_tokens = _chunk_cfg.recall_top_chunk_max_tokens
+                _has_tag_filter = tag_filter_active(request.tags, request.tags_match, request.tag_groups)
+                if _max_chunks > 0 and not _has_tag_filter:
+                    chunk_ids_ordered = chunk_ids_ordered[:_max_chunks]
+
                 if chunk_ids_ordered:
                     chunks_dict = {}
 
@@ -11455,7 +11471,7 @@ class MemoryEngine(MemoryEngineInterface):
                     chunks_lookup = await _chunk_store.recall_chunks(
                         backend=backend, fq_table=fq_table, bank_id=request.bank_id, chunk_ids=chunk_ids_ordered
                     )
-                    if chunks_lookup and tag_filter_active(request.tags, request.tags_match, request.tag_groups):
+                    if chunks_lookup and _has_tag_filter:
                         # Source text follows its DOCUMENT's tags, not the fact's (#5030): a fact
                         # shared through a tag like ``kind:rule`` must not carry the rest of a
                         # document the reader's filter excludes. A chunk with no document fails
@@ -11477,7 +11493,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # Optionally fetch immediate neighbors for the top-3 chunks in a single query.
                     adj_lookup: dict[tuple[str, int], Any] = {}
                     query_terms_for_chunks: set[str] | None = None
-                    stitch_enabled = get_config().recall_stitch_adjacent_chunks
+                    stitch_enabled = _chunk_cfg.recall_stitch_adjacent_chunks
                     if stitch_enabled and chunks_lookup:
                         from .search.chunk_window import tokenize_terms
 
@@ -11502,7 +11518,8 @@ class MemoryEngine(MemoryEngineInterface):
                             )
 
                     # Adaptive per-chunk token cap prevents a single oversized semantic chunk
-                    # from consuming the majority of max_chunk_tokens when several chunks matched.
+                    # from consuming the majority of max_chunk_tokens when several chunks matched,
+                    # while giving top-3 chunks higher headroom when configured.
                     per_chunk_token_cap = (
                         min(650, max(256, request.max_chunk_tokens // 4))
                         if len(chunk_ids_ordered) >= 4 and request.max_chunk_tokens >= 1024
@@ -11511,6 +11528,8 @@ class MemoryEngine(MemoryEngineInterface):
 
                     # Process chunks in relevance order, respecting token budget
                     for rank_idx, chunk_id in enumerate(chunk_ids_ordered):
+                        if _max_chunks > 0 and len(chunks_dict) >= _max_chunks:
+                            break
                         if chunk_id not in chunks_lookup:
                             continue
 
@@ -11538,7 +11557,10 @@ class MemoryEngine(MemoryEngineInterface):
                                 )
 
                         chunk_tokens = count_tokens(chunk_text)
-                        if per_chunk_token_cap is not None and chunk_tokens > per_chunk_token_cap:
+                        rank_token_cap = per_chunk_token_cap
+                        if rank_token_cap is not None and rank_idx < 3 and _top_chunk_max_tokens > 0:
+                            rank_token_cap = min(request.max_chunk_tokens, max(rank_token_cap, _top_chunk_max_tokens))
+                        if rank_token_cap is not None and chunk_tokens > rank_token_cap:
                             from .search.chunk_window import extract_head_and_query_window, tokenize_terms
 
                             if query_terms_for_chunks is None:
@@ -11546,9 +11568,9 @@ class MemoryEngine(MemoryEngineInterface):
                             windowed = extract_head_and_query_window(
                                 chunk_text,
                                 query_terms_for_chunks,
-                                max_chars=max(400, per_chunk_token_cap * 5),
+                                max_chars=max(400, rank_token_cap * 5),
                             )
-                            chunk_text = truncate_to_tokens(windowed, per_chunk_token_cap).text
+                            chunk_text = truncate_to_tokens(windowed, rank_token_cap).text
                             chunk_tokens = count_tokens(chunk_text)
                             chunk_was_truncated = True
 
@@ -11810,7 +11832,7 @@ class MemoryEngine(MemoryEngineInterface):
             reranker_passthrough = (
                 (request.reranking != "cross_encoder")
                 or served_provider == "rrf"
-                or served_provider in RANK_SCORE_PROVIDERS
+                or _is_rank_only_provider(served_provider)
             )
             scores_by_id: dict[str, RecallScores] = {
                 sr.id: RecallScores(

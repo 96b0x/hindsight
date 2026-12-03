@@ -524,3 +524,30 @@ class TestFallback:
         # Without a decision model the configured reranker is the reranker, with nothing behind it.
         monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER", "none")
         assert CrossEncoderReranker().fallback is None
+
+
+class TestCalibratedScoresAndPrune:
+    async def test_calibrated_mode_rejects_weak_pool_and_dedups_repeats(self, monkeypatch):
+        from hindsight_api import config as config_module
+
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_CALIBRATED_SCORES", "true")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_MIN_TOP1", "0.55")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_TAIL_FLOOR", "0.40")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_REL_RATIO", "0.50")
+        monkeypatch.setattr(config_module, "get_config", config_module.HindsightConfig.from_env)
+
+        weak_client = _Client({"loose topic": 0.48, "noise": 0.31})
+        weak_res = await CrossEncoderReranker(cross_encoder=_reranker(weak_client)).rerank(
+            "missing topic", [_candidate("loose topic"), _candidate("noise")], prune=True
+        )
+        assert weak_res.results == []
+
+        strong_client = _Client({TEA: 0.90, TEA_AGAIN: 0.85, "unrelated": 0.30}, repeats={(TEA, TEA_AGAIN)})
+        strong_res = await CrossEncoderReranker(cross_encoder=_reranker(strong_client)).rerank(
+            "tea",
+            [_candidate(TEA), _candidate(TEA_AGAIN), _candidate("unrelated")],
+            prune=True,
+            dedup=True,
+        )
+        assert [r.candidate.retrieval.text for r in strong_res.results] == [TEA]
+        assert strong_res.results[0].cross_encoder_score_normalized == pytest.approx(0.90)

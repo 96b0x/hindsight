@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from ...config import DEFAULT_RECENCY_ALPHA
+from ...config import DEFAULT_RECENCY_ALPHA, get_config
 from ..cross_encoder import RANK_SCORE_PROVIDERS, RerankTimeoutError, _served_provider
 from ..decision_model import DecisionEngineFor, decision_engine
 from .decision_reranker import PROVIDER_NAME as DECISION_MODEL_RERANKER
@@ -514,10 +514,15 @@ class CrossEncoderReranker:
         token = _served_provider.set(None)
         shared_context_token = rerank_shared_context.set(shared_context)
         metadata_token = rerank_candidate_metadata.set(candidate_metas)
+        _cfg = get_config()
         options_token = rerank_options.set(
             DecisionRerankOptions(
                 prune=prune,
                 dedup=dedup,
+                calibrated_scores=_cfg.recall_decision_model_calibrated_scores,
+                min_top1=_cfg.recall_decision_model_min_top1,
+                tail_floor=_cfg.recall_decision_model_tail_floor,
+                rel_ratio=_cfg.recall_decision_model_rel_ratio,
                 fact_types=[c.retrieval.fact_type for c in candidates],
                 ids=[c.retrieval.id for c in candidates],
                 embeddings=embeddings if dedup else None,
