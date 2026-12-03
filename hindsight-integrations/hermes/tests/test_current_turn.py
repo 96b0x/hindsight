@@ -538,3 +538,102 @@ def test_min_scores_prevents_chunk_leak_on_filtered_results(provider):
     assert "kept chunk detail" in on_topic
     assert "dropped chunk detail" not in on_topic
     instance.shutdown()
+
+
+def test_session_dedup_omits_repeat_chunks_and_resets_on_compress_and_switch(provider):
+    class DedupClient(FakeClient):
+        async def arecall(self, **kw):
+            return SimpleNamespace(
+                results=[
+                    RecallResult(
+                        id="mem-1",
+                        text="First recalled fact.",
+                        type="world",
+                        document_id="doc-a.md",
+                        chunk_id="chk-1",
+                    )
+                ],
+                chunks={"chk-1": ChunkData(id="chk-1", text="FIRST CHUNK BODY", chunk_index=0)},
+            )
+
+    instance, _ = provider(
+        {
+            "context_compiler": True,
+            "context_compiler_mode": "single_hop",
+            "recall_include_chunks": True,
+            "recall_session_dedup": True,
+        },
+        client=DedupClient(),
+    )
+    first = instance.prefetch("first question")
+    assert "FIRST CHUNK BODY" in first
+    # Second identical retrieval inside the same uncompacted session is suppressed completely.
+    assert instance.prefetch("follow-up question") == ""
+    assert instance.recall_status() is None
+
+    # Pre-compress reset (even without checkpoint) re-enables hydration for surviving turns.
+    instance.on_pre_compress([], require_checkpoint=False)
+    after_compress = instance.prefetch("question after compression")
+    assert "FIRST CHUNK BODY" in after_compress
+
+    # Session switch also clears dedup state.
+    instance.on_session_switch("session-new", reset=True)
+    after_switch = instance.prefetch("question in new session")
+    assert "FIRST CHUNK BODY" in after_switch
+    instance.shutdown()
+
+
+def test_turn_gate_lenient_on_turn1_and_gates_turn2(provider, monkeypatch):
+    import io
+
+    recall_queries = []
+    gate_calls = []
+    next_noul = [0.10]
+
+    class GateClient(FakeClient):
+        async def arecall(self, **kw):
+            recall_queries.append(kw["query"])
+            return SimpleNamespace(
+                results=[
+                    RecallResult(id="mem-1", text="Project stack fact", type="world", document_id="stack.md"),
+                ],
+                chunks={},
+            )
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        gate_calls.append(json.loads(req.data.decode("utf-8")))
+        return _Resp(json.dumps({"answers": {"needs_memory": {"noul": next_noul[0]}}}).encode("utf-8"))
+
+    monkeypatch.setattr(plugin.urllib.request, "urlopen", fake_urlopen)
+    instance, _ = provider(
+        {
+            "recall_turn_gate": True,
+            "recall_turn_gate_threshold": 0.25,
+            "decision_model_api_key": "test-key",
+        },
+        client=GateClient(),
+    )
+    # Turn 1 (no prior messages) bypasses gate completely.
+    t1 = instance.prefetch("What stack do we use?", messages=[])
+    assert "Project stack fact" in t1
+    assert len(gate_calls) == 0 and len(recall_queries) == 1
+
+    # Turn 2 with local follow-up below threshold skips recall.
+    dialogue = [{"role": "user", "content": "What stack do we use?"}, {"role": "assistant", "content": "Python."}]
+    t2 = instance.prefetch("Fix the syntax error on line 4", messages=dialogue)
+    assert t2 == ""
+    assert len(gate_calls) == 1 and len(recall_queries) == 1
+
+    # Turn 2+ above threshold runs recall normally.
+    next_noul[0] = 0.82
+    t3 = instance.prefetch("What did we decide on deployment?", messages=dialogue)
+    assert "Project stack fact" in t3
+    assert len(gate_calls) == 2 and len(recall_queries) == 2
+    instance.shutdown()

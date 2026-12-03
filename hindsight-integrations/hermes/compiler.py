@@ -11,7 +11,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
@@ -118,6 +118,9 @@ class CompiledMemoryContext:
     text: str
     count: int
     selected_ids: tuple[str, ...]
+    memory_ids: tuple[str, ...] = ()
+    chunk_ids: tuple[str, ...] = ()
+    document_ids: tuple[str, ...] = ()
 
 
 class DialogueMessage(BaseModel):
@@ -308,30 +311,75 @@ class _Provenance(BaseModel):
     source_fact_ids: tuple[str, ...] | None = None
 
 
-def _evidence_line(candidate: MemoryCandidate) -> str:
+# Importer/transport bookkeeping stripped when compact_provenance=True; structural/KB metadata stays intact.
+_PLUMBING_METADATA_KEYS = frozenset(
+    {
+        "sha256",
+        "size_bytes",
+        "imported_at_utc",
+        "mtime_utc",
+        "hermes_memory_root",
+        "file_kind",
+        "ext",
+        "source_system",
+    }
+)
+_PATH_MIRROR_METADATA_KEYS = frozenset({"canonical_path", "hermes_relative_path"})
+_COMPACT_CONTEXT_CHARS = 240
+
+
+def _compact_metadata(metadata: Mapping[str, Any], *, document_id: str) -> dict[str, Any] | None:
+    if not metadata:
+        return None
+    kept: dict[str, Any] = {}
+    for key, value in metadata.items():
+        if key in _PLUMBING_METADATA_KEYS:
+            continue
+        if document_id and key in _PATH_MIRROR_METADATA_KEYS:
+            continue
+        kept[key] = value
+    return kept or None
+
+
+def _evidence_line(candidate: MemoryCandidate, *, compact_provenance: bool = False) -> str:
     labels = [candidate.candidate_id]
     if candidate.memory_type:
         labels.append(candidate.memory_type)
-    for label, value in (
+    label_pairs = [
         ("occurred", candidate.occurred_start),
         ("occurred_end", candidate.occurred_end),
         ("mentioned", candidate.mentioned_at),
         ("document", candidate.document_id),
         ("score", candidate.score),
         ("source", candidate.metadata.get("source")),
-        ("memory_id", candidate.memory_id),
-        ("chunk_id", candidate.chunk_id),
-    ):
+    ]
+    if not compact_provenance:
+        label_pairs.append(("memory_id", candidate.memory_id))
+    label_pairs.append(("chunk_id", candidate.chunk_id))
+    for label, value in label_pairs:
         if value:
             labels.append(f"{label}={value}")
     line = f"- [{' | '.join(labels)}] {candidate.text}"
     # Render source-owned optional provenance only; compiler fields never enter here.
-    provenance = _Provenance(
-        context=candidate.context or None,
-        metadata=candidate.metadata or None,
-        tags=candidate.tags or None,
-        source_fact_ids=candidate.source_fact_ids or None,
-    )
+    if compact_provenance:
+        ctx = (candidate.context or "").strip()
+        if ctx and ctx == (candidate.document_id or "").strip():
+            ctx = ""
+        elif len(ctx) > _COMPACT_CONTEXT_CHARS:
+            ctx = ctx[: _COMPACT_CONTEXT_CHARS - 3].rstrip() + "..."
+        provenance = _Provenance(
+            context=ctx or None,
+            metadata=_compact_metadata(candidate.metadata, document_id=candidate.document_id),
+            tags=candidate.tags or None,
+            source_fact_ids=None,
+        )
+    else:
+        provenance = _Provenance(
+            context=candidate.context or None,
+            metadata=candidate.metadata or None,
+            tags=candidate.tags or None,
+            source_fact_ids=candidate.source_fact_ids or None,
+        )
     if any((provenance.context, provenance.metadata, provenance.tags, provenance.source_fact_ids)):
         line += "\n  Provenance: " + provenance.model_dump_json(exclude_none=True)
     return line
@@ -358,6 +406,8 @@ def _select_chunks_for_candidates(
     candidates: Sequence[MemoryCandidate],
     selected_ids: set[str],
     chunks: Sequence[SourceChunk],
+    *,
+    max_chunks: int | None = None,
 ) -> list[SourceChunk]:
     """Keep chunks backing selected candidates while dropping unselected raw-fact chunks.
 
@@ -372,29 +422,91 @@ def _select_chunks_for_candidates(
     selected_chunk_ids = {c.chunk_id for c in selected if c.chunk_id}
     has_observation = any(not c.chunk_id and c.memory_type in {"", "observation"} for c in selected)
     if not has_observation:
-        return [chunk for chunk in chunks if chunk.chunk_id in selected_chunk_ids]
-    unselected_only = {
-        c.chunk_id for c in candidates if c.candidate_id not in selected_ids and c.chunk_id
-    } - selected_chunk_ids
-    return [chunk for chunk in chunks if chunk.chunk_id not in unselected_only]
+        filtered = [chunk for chunk in chunks if chunk.chunk_id in selected_chunk_ids]
+    else:
+        unselected_only = {
+            c.chunk_id for c in candidates if c.candidate_id not in selected_ids and c.chunk_id
+        } - selected_chunk_ids
+        filtered = [chunk for chunk in chunks if chunk.chunk_id not in unselected_only]
+    if max_chunks is not None and max_chunks > 0:
+        return filtered[:max_chunks]
+    return filtered
+
+
+def _dedup_and_render_chunks(
+    candidate_pool: Sequence[MemoryCandidate],
+    selected_candidates: Sequence[MemoryCandidate],
+    chunks: Sequence[SourceChunk],
+    *,
+    max_chunks: int | None = None,
+    seen_chunk_ids: Collection[str] = (),
+) -> tuple[list[SourceChunk], str]:
+    """Select chunks for ``selected_candidates``, split off chunks already loaded in the session."""
+    if not chunks or not selected_candidates:
+        return [], ""
+    picked = _select_chunks_for_candidates(
+        candidate_pool,
+        {c.candidate_id for c in selected_candidates},
+        chunks,
+        max_chunks=max_chunks,
+    )
+    if not picked:
+        return [], ""
+    seen_set = set(seen_chunk_ids) if seen_chunk_ids else set()
+    fresh = [chunk for chunk in picked if chunk.chunk_id not in seen_set]
+    reused = [chunk.chunk_id for chunk in picked if chunk.chunk_id in seen_set]
+    section = render_source_chunks(fresh)
+    if reused:
+        pointer = "Already in session context: " + ", ".join(reused[:6])
+        section = f"{section}\n\n{pointer}" if section else f"## Supporting source chunks\n{pointer}"
+    return fresh, section
 
 
 def render_ranked_memory_context(
-    candidates: Sequence[MemoryCandidate], chunks: Sequence[SourceChunk] = ()
+    candidates: Sequence[MemoryCandidate],
+    chunks: Sequence[SourceChunk] = (),
+    *,
+    compact_provenance: bool = False,
+    max_chunks: int | None = None,
+    seen_memory_ids: Collection[str] = (),
+    seen_chunk_ids: Collection[str] = (),
 ) -> CompiledMemoryContext | None:
     """Deterministic fallback preserves the server's order, evidence and budget."""
     bounded = [candidate for candidate in candidates if candidate.text.strip()]
     if not bounded:
         return None
-    sections = ["## Relevant memory\n" + "\n".join(_evidence_line(candidate) for candidate in bounded)]
-    if chunk_section := render_source_chunks(chunks):
+    seen_mem_set = set(seen_memory_ids) if seen_memory_ids else set()
+    fresh_candidates = [c for c in bounded if not (c.memory_id and c.memory_id in seen_mem_set)]
+    fresh_chunks, chunk_section = _dedup_and_render_chunks(
+        bounded,
+        bounded,
+        chunks,
+        max_chunks=max_chunks,
+        seen_chunk_ids=seen_chunk_ids,
+    )
+    if not fresh_candidates and not fresh_chunks:
+        return None
+    sections = []
+    if fresh_candidates:
+        sections.append(
+            "## Relevant memory\n"
+            + "\n".join(_evidence_line(c, compact_provenance=compact_provenance) for c in fresh_candidates)
+        )
+    if chunk_section:
         sections.append(chunk_section)
     text = (
         "# Current-turn Hindsight context\n"
         "Retrieved evidence ranked for this request. It may be stale or conflicting; "
         "prefer current user input and canonical current sources.\n\n" + "\n\n".join(sections)
     )
-    return CompiledMemoryContext(text, len(bounded), tuple(candidate.candidate_id for candidate in bounded))
+    return CompiledMemoryContext(
+        text,
+        len(fresh_candidates) or len(fresh_chunks),
+        tuple(c.candidate_id for c in fresh_candidates),
+        memory_ids=tuple(c.memory_id for c in fresh_candidates if c.memory_id),
+        chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
+        document_ids=tuple(dict.fromkeys(c.document_id for c in fresh_candidates if c.document_id)),
+    )
 
 
 def compile_memory_context(
@@ -501,6 +613,10 @@ def render_structured_memory_context(
     intent: str | None = None,
     max_selected: int = _MAX_SELECTED,
     max_per_doc: int = 2,
+    compact_provenance: bool = False,
+    max_chunks: int | None = None,
+    seen_memory_ids: Collection[str] = (),
+    seen_chunk_ids: Collection[str] = (),
 ) -> CompiledMemoryContext | None:
     """Zero-LLM single-hop compiler arranging reranked candidates into provenance sections."""
     usable = [candidate for candidate in candidates if candidate.text.strip()]
@@ -526,11 +642,23 @@ def render_structured_memory_context(
     if not ordered:
         return None
 
+    seen_mem_set = set(seen_memory_ids) if seen_memory_ids else set()
+    fresh_ordered = [c for c in ordered if not (c.memory_id and c.memory_id in seen_mem_set)]
+    fresh_chunks, chunk_section = _dedup_and_render_chunks(
+        usable,
+        ordered,
+        chunks,
+        max_chunks=max_chunks,
+        seen_chunk_ids=seen_chunk_ids,
+    )
+    if not fresh_ordered and not fresh_chunks:
+        return None
+
     current_state: list[MemoryCandidate] = []
     prior_decisions: list[MemoryCandidate] = []
     relevant_memory: list[MemoryCandidate] = []
 
-    for candidate in ordered:
+    for candidate in fresh_ordered:
         status = str(candidate.metadata.get("status") or "").strip().lower()
         doc_low = candidate.document_id.lower()
         is_authoritative = (
@@ -554,12 +682,14 @@ def render_structured_memory_context(
         ("Prior decisions and preferences", prior_decisions),
     ):
         if bucket:
-            rendered_sections.append(f"## {title}\n" + "\n".join(_evidence_line(item) for item in bucket))
+            rendered_sections.append(
+                f"## {title}\n"
+                + "\n".join(_evidence_line(item, compact_provenance=compact_provenance) for item in bucket)
+            )
 
-    selected_ids = {item.candidate_id for item in ordered}
     deep_lines: list[str] = []
     seen_sources: set[str] = set()
-    for item in ordered:
+    for item in fresh_ordered:
         source = item.document_id or str(
             item.metadata.get("source_path") or item.metadata.get("source") or item.metadata.get("uri") or ""
         )
@@ -571,7 +701,7 @@ def render_structured_memory_context(
     if deep_lines:
         rendered_sections.append("## Deep sources available\n" + "\n".join(deep_lines))
 
-    if chunk_section := render_source_chunks(_select_chunks_for_candidates(usable, selected_ids, chunks)):
+    if chunk_section:
         rendered_sections.append(chunk_section)
 
     text = (
@@ -580,4 +710,11 @@ def render_structured_memory_context(
         "It may be stale or conflicting; prefer current user input and canonical current sources.\n\n"
         + "\n\n".join(rendered_sections)
     )
-    return CompiledMemoryContext(text, len(ordered), tuple(item.candidate_id for item in ordered))
+    return CompiledMemoryContext(
+        text,
+        len(fresh_ordered) or len(fresh_chunks),
+        tuple(item.candidate_id for item in fresh_ordered),
+        memory_ids=tuple(item.memory_id for item in fresh_ordered if item.memory_id),
+        chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
+        document_ids=tuple(dict.fromkeys(item.document_id for item in fresh_ordered if item.document_id)),
+    )
