@@ -11076,6 +11076,10 @@ class MemoryEngine(MemoryEngineInterface):
             served_provider: str | None = None
             pre_filtered_count = 0
             rerank_kind = "cross-encoder"
+            merged_candidate_count = len(merged_candidates)
+            rerank_funnel = None
+            rerank_kept_count = 0
+            pref_obs_dropped = 0
             try:
                 # Pre-filter candidates by RRF before the (optional) cross-encoder.
                 # RRF already provides good ranking; this caps cross-encoder cost.
@@ -11171,6 +11175,8 @@ class MemoryEngine(MemoryEngineInterface):
                         embeddings=embeddings,
                     )
                     scored_results = reranked.results
+                    rerank_funnel = reranked.funnel
+                    rerank_kept_count = len(scored_results)
                     # Copied off the call that produced these scores. Do not read
                     # cross_encoder.provider_name here: on a failover chain that
                     # property follows a cursor other requests can move.
@@ -11191,6 +11197,7 @@ class MemoryEngine(MemoryEngineInterface):
                         )
                         for mc in sorted(merged_candidates, key=lambda mc: mc.rrf_score, reverse=True)
                     ]
+                    rerank_kept_count = len(scored_results)
 
                 step_duration = time.perf_counter() - step_start
                 pre_filter_note = f" (pre-filtered {pre_filtered_count})" if pre_filtered_count > 0 else ""
@@ -11381,8 +11388,9 @@ class MemoryEngine(MemoryEngineInterface):
                             for sr in scored_results
                             if not (sr.retrieval.fact_type in ("world", "experience") and sr.id in superseded_ids)
                         ]
+                        pref_obs_dropped = before_count - len(scored_results)
                         log_buffer.append(
-                            f"  [4.8] prefer_observations: dropped {before_count - len(scored_results)} "
+                            f"  [4.8] prefer_observations: dropped {pref_obs_dropped} "
                             f"raw fact(s) superseded by {len(observation_ids)} observation(s)"
                         )
 
@@ -11989,6 +11997,26 @@ class MemoryEngine(MemoryEngineInterface):
                     )
             log_buffer.append(
                 f"[RECALL {request.recall_id}] Complete: {len(top_scored)} facts ({total_tokens} tok), {num_chunks} chunks ({total_chunk_tokens} tok), {num_entities} entities ({total_entity_tokens} tok) | {fact_type_summary} | {total_time:.3f}s{wait_info}"
+            )
+            _top1_str = f"{rerank_funnel.top1:.4f}" if rerank_funnel is not None else "none"
+            _min_kept_str = f"{rerank_funnel.min_kept:.4f}" if rerank_funnel is not None else "none"
+            log_buffer.append(
+                f"[RECALL FUNNEL] recall_id={request.recall_id} bank={request.bank_id} "
+                f"provider={served_provider or rerank_kind} "
+                f"merged={merged_candidate_count} pre_filtered={pre_filtered_count} "
+                f"scored={rerank_funnel.scored if rerank_funnel is not None else len(merged_candidates)} "
+                f"top1={_top1_str} min_kept={_min_kept_str} "
+                f"min_top1_rejected={int(rerank_funnel.min_top1_rejected) if rerank_funnel is not None else 0} "
+                f"pruned={rerank_funnel.pruned_dropped if rerank_funnel is not None else 0} "
+                f"after_prune={rerank_funnel.after_prune if rerank_funnel is not None else rerank_kept_count} "
+                f"dedup_pairs={rerank_funnel.dedup_pairs_asked if rerank_funnel is not None else 0} "
+                f"dedup_dropped={rerank_funnel.dedup_dropped if rerank_funnel is not None else 0} "
+                f"rerank_kept={rerank_kept_count} pref_obs_dropped={pref_obs_dropped} "
+                f"final_facts={len(top_scored)} fact_tokens={total_tokens} "
+                f"chunks={num_chunks} chunk_tokens={total_chunk_tokens} "
+                f"jev_rerank_tokens={rerank_funnel.jev_rerank_tokens if rerank_funnel is not None else 0} "
+                f"jev_dedup_tokens={rerank_funnel.jev_dedup_tokens if rerank_funnel is not None else 0} "
+                f"elapsed_ms={total_time * 1000:.0f}"
             )
             if not request.quiet:
                 logger.info("\n" + "\n".join(log_buffer))

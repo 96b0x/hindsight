@@ -296,3 +296,51 @@ def test_compact_provenance_and_max_chunks():
         assert kept in compiled.text
     assert "Chunk body 1" in compiled.text
     assert "Chunk body 2" not in compiled.text
+
+
+def test_session_dedup_reports_dropped_fact_and_chunk_counts():
+    from hindsight_hermes.compiler import SourceChunk
+
+    candidates = [
+        MemoryCandidate(
+            candidate_id="M0001",
+            memory_id="mem-1",
+            text="First fact about alpha.",
+            memory_type="world",
+            document_id="topics/alpha.md",
+            chunk_id="chk-1",
+        ),
+        MemoryCandidate(
+            candidate_id="M0002",
+            memory_id="mem-2",
+            text="Second fact about beta.",
+            memory_type="world",
+            document_id="topics/beta.md",
+            chunk_id="chk-2",
+        ),
+    ]
+    chunks = [
+        SourceChunk(chunk_id="chk-1", text="Chunk 1 body", chunk_index=0),
+        SourceChunk(chunk_id="chk-2", text="Chunk 2 body", chunk_index=1),
+    ]
+    compiled = render_structured_memory_context(
+        candidates,
+        chunks=chunks,
+        seen_memory_ids={"mem-1"},
+        seen_chunk_ids={"chk-1"},
+    )
+    assert compiled is not None
+    assert compiled.memory_ids == ("mem-2",)
+    assert compiled.chunk_ids == ("chk-2",)
+    assert compiled.dedup_dropped_facts == 1
+    assert compiled.dedup_dropped_chunks == 1
+
+    ranked = render_ranked_memory_context(
+        candidates,
+        chunks=chunks,
+        seen_memory_ids={"mem-1"},
+        seen_chunk_ids={"chk-1"},
+    )
+    assert ranked is not None
+    assert ranked.dedup_dropped_facts == 1
+    assert ranked.dedup_dropped_chunks == 1

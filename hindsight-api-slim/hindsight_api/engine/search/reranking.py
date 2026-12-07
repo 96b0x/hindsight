@@ -13,9 +13,16 @@ import numpy as np
 
 from ...config import DEFAULT_RECENCY_ALPHA, get_config
 from ..cross_encoder import RANK_SCORE_PROVIDERS, RerankTimeoutError, _served_provider
-from ..decision_model import DecisionEngineFor, decision_engine
+from ..decision_model import DecisionEngineFor, _decision_usage_sink, decision_engine
 from .decision_reranker import PROVIDER_NAME as DECISION_MODEL_RERANKER
-from .decision_reranker import DecisionModelReranker, DecisionRerankOptions, rerank_options, rerank_shared_context
+from .decision_reranker import (
+    DecisionModelReranker,
+    DecisionRerankOptions,
+    RerankFunnelStats,
+    rerank_options,
+    rerank_shared_context,
+    rerank_stats,
+)
 from .rerank_metadata import build_candidate_meta, rerank_candidate_metadata
 from .types import MergedCandidate, ScoredResult
 
@@ -33,6 +40,7 @@ class RerankResult:
 
     results: list[ScoredResult]
     provider_name: str | None
+    funnel: RerankFunnelStats | None = None
 
 
 UTC = timezone.utc
@@ -528,6 +536,10 @@ class CrossEncoderReranker:
                 embeddings=embeddings if dedup else None,
             )
         )
+        funnel: RerankFunnelStats | None = RerankFunnelStats() if is_decision_model else None
+        usage_sink: dict[str, int] | None = {} if is_decision_model else None
+        stats_token = rerank_stats.set(funnel) if funnel is not None else None
+        usage_token = _decision_usage_sink.set(usage_sink) if usage_sink is not None else None
         try:
             try:
                 # The model takes 2-tuples; `pairs` is built as two-element lists.
@@ -538,12 +550,19 @@ class CrossEncoderReranker:
                 scores = [0.0 if score is None else score for score in exc.scores]
             served_provider = _served_provider.get()
         finally:
+            if stats_token is not None:
+                rerank_stats.reset(stats_token)
+            if usage_token is not None:
+                _decision_usage_sink.reset(usage_token)
             rerank_shared_context.reset(shared_context_token)
             rerank_candidate_metadata.reset(metadata_token)
             rerank_options.reset(options_token)
             if embeddings is not None and not embeddings.done():
                 embeddings.cancel()
             _served_provider.reset(token)
+        if funnel is not None and usage_sink is not None:
+            funnel.jev_rerank_tokens = usage_sink.get("decision_recall_rerank", 0)
+            funnel.jev_dedup_tokens = usage_sink.get("decision_recall_dedup", 0)
         if served_provider is None:
             # Single-member encoders do not record one. Their provider_name is
             # fixed for the instance, so it is not the shared failover cursor.
@@ -604,7 +623,7 @@ class CrossEncoderReranker:
         scored_results.extend(unscored_results)
 
         if not (self.cross_encoder.prunes_candidates or prune or dedup):
-            return RerankResult(results=scored_results, provider_name=served_provider)
+            return RerankResult(results=scored_results, provider_name=served_provider, funnel=funnel)
 
         # This backend judges relevance rather than only ordering it, and marks a
         # candidate it would prune with a score of exactly 0.0. It cannot remove the
@@ -614,4 +633,4 @@ class CrossEncoderReranker:
         # and so keeps whatever is left when nothing is relevant.
         kept = [result for result in scored_results if result.weight > 0.0]
         logger.info(f"Reranking: reranker kept {len(kept)}/{len(scored_results)} candidates as relevant")
-        return RerankResult(results=kept, provider_name=served_provider)
+        return RerankResult(results=kept, provider_name=served_provider, funnel=funnel)

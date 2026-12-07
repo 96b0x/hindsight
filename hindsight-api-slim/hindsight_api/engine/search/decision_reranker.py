@@ -73,6 +73,28 @@ rerank_options: contextvars.ContextVar[DecisionRerankOptions] = contextvars.Cont
     "hindsight_rerank_options", default=DecisionRerankOptions()
 )
 
+
+@dataclass
+class RerankFunnelStats:
+    """Per-recall decision reranker funnel counters and Jev token usage."""
+
+    scored: int = 0
+    top1: float = 0.0
+    min_kept: float = 0.0
+    min_top1_rejected: bool = False
+    pruned_dropped: int = 0
+    after_prune: int = 0
+    dedup_pairs_asked: int = 0
+    dedup_dropped: int = 0
+    after_dedup: int = 0
+    jev_rerank_tokens: int = 0
+    jev_dedup_tokens: int = 0
+
+
+rerank_stats: contextvars.ContextVar[RerankFunnelStats | None] = contextvars.ContextVar(
+    "hindsight_rerank_stats", default=None
+)
+
 # The questions themselves, their state, caps, scores, the prune cut and dedup live in
 # decision_rerank_interface, which services outside hindsight-api load to rank exactly as
 # this does. This class only sends the questions.
@@ -121,6 +143,8 @@ class DecisionModelReranker(CrossEncoderModel):
         subset = [docs[index] for index in indices]
         state = rerank.state(query, rerank_shared_context.get())
         nouls = await self._judge(query, subset)
+        raw_scores = [max(0.0, min(1.0, float(n or 0.0))) for n in nouls]
+        top1 = max(raw_scores, default=0.0)
         # Stable on the caller's input order, so equal answers keep their RRF order.
         if options.calibrated_scores:
             ranked = rerank.calibrated_scores(
@@ -132,10 +156,19 @@ class DecisionModelReranker(CrossEncoderModel):
             )
         else:
             ranked = rerank.pruned(nouls) if options.prune else rerank.scores(nouls)
+        after_prune = sum(1 for s in ranked if s > 0.0)
+        pruned_dropped = len(nouls) - after_prune
+        min_top1_rejected = bool(
+            options.calibrated_scores and options.prune and len(nouls) > 0 and top1 < options.min_top1
+        )
+        dedup_pairs_asked = 0
+        dedup_dropped = 0
+        after_dedup = after_prune
         if options.dedup:
             # The second request: its pairs depend on the ranking answers above.
             kinds = [options.fact_types[index] for index in indices] if options.fact_types else None
             repeats = rerank.repeat_questions(subset, ranked, kinds, await self._alike(options, indices, ranked))
+            dedup_pairs_asked = len(repeats)
             if repeats:
                 found = await self._client.ask_all(
                     state,
@@ -143,6 +176,21 @@ class DecisionModelReranker(CrossEncoderModel):
                     scope="decision_recall_dedup",
                 )
                 ranked = rerank.deduped(ranked, repeats, {key: answer.noul for key, answer in found.items()})
+                after_dedup = sum(1 for s in ranked if s > 0.0)
+                dedup_dropped = after_prune - after_dedup
+        kept_scores = [s for s in ranked if s > 0.0]
+        min_kept = min(kept_scores, default=0.0)
+        if (stats := rerank_stats.get()) is not None:
+            stats.scored += len(nouls)
+            stats.top1 = max(stats.top1, top1)
+            if min_kept > 0.0:
+                stats.min_kept = min_kept if stats.min_kept == 0.0 else min(stats.min_kept, min_kept)
+            stats.min_top1_rejected = stats.min_top1_rejected or min_top1_rejected
+            stats.pruned_dropped += pruned_dropped
+            stats.after_prune += after_prune
+            stats.dedup_pairs_asked += dedup_pairs_asked
+            stats.dedup_dropped += dedup_dropped
+            stats.after_dedup += after_dedup
         for slot, score in enumerate(ranked):
             scores[indices[slot]] = score
 

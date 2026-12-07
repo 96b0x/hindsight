@@ -27,7 +27,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 import agent.secret_scope as _secret_scope
 from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread
@@ -51,6 +51,13 @@ from .compiler import (
     render_source_chunks,
     render_structured_memory_context,
     source_chunk,
+)
+from .telemetry import (
+    TurnMemorySnapshot,
+    emit_telemetry_event,
+    extract_distinctive_terms,
+    extract_doc_match_keys,
+    score_turn_utilization,
 )
 from .embedded import (
     _CLIENT_MODULES,
@@ -772,6 +779,26 @@ class _RecallResult:
     count: int = 0
     candidates: tuple[MemoryCandidate, ...] = ()
     chunks: tuple[SourceChunk, ...] = ()
+    failed: bool = False
+
+
+def _parse_candidate_score(score_str: str) -> float | None:
+    """Extract numeric final/reranker score from MemoryCandidate.score safely."""
+    raw = (score_str or "").strip()
+    if not raw:
+        return None
+    try:
+        if raw.startswith("{"):
+            parsed = json.loads(raw)
+            if isinstance(parsed, Mapping):
+                for key in ("final", "reranker", "semantic"):
+                    val = parsed.get(key)
+                    if isinstance(val, (int, float)):
+                        return float(val)
+            return None
+        return float(raw)
+    except (ValueError, TypeError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -876,6 +903,15 @@ class HindsightMemoryProvider(MemoryProvider):
         self._injected_memory_ids: set[str] = set()
         self._injected_chunk_ids: set[str] = set()
         self._injected_doc_ids: list[str] = []
+        self._session_doc_match_keys: list[frozenset[str]] = []
+        self._current_turn_number: int = 0
+        self._turn_gate_decision: str = "not_run"
+        self._turn_gate_score: float | None = None
+        self._turn_auto_outcome: str = "not_run"
+        self._turn_manual_recalls: int = 0
+        self._turn_manual_reflects: int = 0
+        self._turn_manual_retains: int = 0
+        self._turn_snapshot: TurnMemorySnapshot | None = None
         self._apply_recall_settings({})
 
     @property
@@ -2460,7 +2496,7 @@ class HindsightMemoryProvider(MemoryProvider):
         except Exception as exc:
             # Transport error bodies can echo the query or authorization headers.
             logger.warning("Hindsight recall failed (%s)", type(exc).__name__)
-            return _RecallResult()
+            return _RecallResult(failed=True)
 
     def _finish_prefetch(self, result: str, count: int) -> str:
         """Record indicator state (cleared on empty turns, never a stale count); format the block."""
@@ -2499,22 +2535,87 @@ class HindsightMemoryProvider(MemoryProvider):
         with self._prefetch_lock:
             self._context_generation += 1
             self._last_recall_returned, self._last_recall_count = False, 0
+            self._current_turn_number = int(turn_number or 0)
+            self._turn_gate_decision = "not_run"
+            self._turn_gate_score = None
+            self._turn_auto_outcome = "not_run"
+            self._turn_manual_recalls = 0
+            self._turn_manual_reflects = 0
+            self._turn_manual_retains = 0
+            self._turn_snapshot = None
+
+    def _emit_telemetry(self, kind: str, **fields: Any) -> None:
+        emit_telemetry_event(
+            {
+                "kind": kind,
+                "session_id": self._session_id,
+                "turn": self._current_turn_number,
+                "bank_id": self._bank_id,
+                **fields,
+            },
+            hermes_home=get_hermes_home(),
+        )
+
+    def _record_doc_match_keys_locked(self, doc_ids: Sequence[str]) -> list[frozenset[str]]:
+        """Append unseen doc match keys for utilization tracking (caller holds _prefetch_lock)."""
+        turn_keys: list[frozenset[str]] = []
+        existing = set(self._session_doc_match_keys)
+        for doc_id in doc_ids:
+            keys = extract_doc_match_keys(doc_id)
+            if not keys:
+                continue
+            turn_keys.append(keys)
+            if keys not in existing:
+                self._session_doc_match_keys.append(keys)
+                existing.add(keys)
+        return turn_keys
 
     def _reset_session_dedup_state(self) -> None:
         with self._prefetch_lock:
             self._injected_memory_ids = set()
             self._injected_chunk_ids = set()
             self._injected_doc_ids = []
+            self._session_doc_match_keys = []
+            self._turn_snapshot = None
 
     def _should_recall_this_turn(self, query: str, dialogue: list[dict[str, Any]]) -> tuple[bool, float | None]:
         """Turn-level retrieval gate: always lenient on Turn 1, Jev Noul gate on Turn 2+."""
         if not self._recall_turn_gate:
+            with self._prefetch_lock:
+                self._turn_gate_decision = "disabled"
+                self._turn_gate_score = None
             return True, None
         if not dialogue:
+            with self._prefetch_lock:
+                self._turn_gate_decision = "bypass"
+                self._turn_gate_score = None
             logger.info("Hindsight turn gate: decision=bypass reason=first_turn session=%s", self._session_id)
+            self._emit_telemetry(
+                "turn_gate",
+                decision="bypass",
+                reason="first_turn",
+                score=None,
+                threshold=self._recall_turn_gate_threshold,
+                elapsed_ms=0,
+                loaded_docs=0,
+                input_tokens=0,
+            )
             return True, None
         if not self._decision_model_api_key:
+            with self._prefetch_lock:
+                self._turn_gate_decision = "bypass"
+                self._turn_gate_score = None
             logger.info("Hindsight turn gate: decision=bypass reason=no_api_key session=%s", self._session_id)
+            self._emit_telemetry(
+                "turn_gate",
+                decision="bypass",
+                reason="no_api_key",
+                score=None,
+                threshold=self._recall_turn_gate_threshold,
+                elapsed_ms=0,
+                loaded_docs=len(self._injected_doc_ids),
+                input_tokens=0,
+            )
             return True, None
         base = (self._decision_model_base_url or "https://openrouter.ai/api").rstrip("/")
         endpoint = f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
@@ -2558,33 +2659,77 @@ class HindsightMemoryProvider(MemoryProvider):
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             elapsed_ms = (time.monotonic() - t0) * 1000.0
+            usage = data.get("usage") or {}
+            gate_input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
             raw_noul = ((data.get("answers") or {}).get("needs_memory") or {}).get("noul")
             if raw_noul is None:
+                with self._prefetch_lock:
+                    self._turn_gate_decision = "allow_fail_open"
+                    self._turn_gate_score = None
                 logger.warning(
                     "Hindsight turn gate: decision=allow_fail_open reason=missing_score elapsed_ms=%.0f session=%s",
                     elapsed_ms,
                     self._session_id,
                 )
+                self._emit_telemetry(
+                    "turn_gate",
+                    decision="allow_fail_open",
+                    reason="missing_score",
+                    score=None,
+                    threshold=self._recall_turn_gate_threshold,
+                    elapsed_ms=round(elapsed_ms),
+                    loaded_docs=len(loaded_docs),
+                    input_tokens=gate_input_tokens,
+                )
                 return True, None
             score = float(raw_noul)
             allow = score >= self._recall_turn_gate_threshold
+            decision = "allow" if allow else "skip"
+            with self._prefetch_lock:
+                self._turn_gate_decision = decision
+                self._turn_gate_score = score
+            tok_suffix = f" tokens={gate_input_tokens}" if gate_input_tokens else ""
             logger.info(
-                "Hindsight turn gate: decision=%s score=%.4f threshold=%.2f elapsed_ms=%.0f loaded_docs=%d session=%s",
-                "allow" if allow else "skip",
+                "Hindsight turn gate: decision=%s score=%.4f threshold=%.2f elapsed_ms=%.0f loaded_docs=%d session=%s%s",
+                decision,
                 score,
                 self._recall_turn_gate_threshold,
                 elapsed_ms,
                 len(loaded_docs),
                 self._session_id,
+                tok_suffix,
+            )
+            self._emit_telemetry(
+                "turn_gate",
+                decision=decision,
+                reason="scored",
+                score=round(score, 4),
+                threshold=self._recall_turn_gate_threshold,
+                elapsed_ms=round(elapsed_ms),
+                loaded_docs=len(loaded_docs),
+                input_tokens=gate_input_tokens,
             )
             return allow, score
         except Exception as exc:
             elapsed_ms = (time.monotonic() - t0) * 1000.0
+            with self._prefetch_lock:
+                self._turn_gate_decision = "allow_fail_open"
+                self._turn_gate_score = None
             logger.warning(
                 "Hindsight turn gate: decision=allow_fail_open reason=%s elapsed_ms=%.0f session=%s",
                 type(exc).__name__,
                 elapsed_ms,
                 self._session_id,
+            )
+            self._emit_telemetry(
+                "turn_gate",
+                decision="allow_fail_open",
+                reason=type(exc).__name__,
+                score=None,
+                threshold=self._recall_turn_gate_threshold,
+                elapsed_ms=round(elapsed_ms),
+                loaded_docs=len(loaded_docs),
+                input_tokens=0,
             )
             return True, None
 
@@ -2597,7 +2742,75 @@ class HindsightMemoryProvider(MemoryProvider):
             and time.monotonic() < turn.deadline
         )
 
+    def _log_auto_recall(
+        self,
+        *,
+        outcome: str,
+        mode: str,
+        raw_facts: int = 0,
+        kept_facts: int = 0,
+        dedup_facts: int = 0,
+        raw_chunks: int = 0,
+        kept_chunks: int = 0,
+        dedup_chunks: int = 0,
+        docs: int = 0,
+        chars: int = 0,
+        top1: float | None = None,
+        min_kept: float | None = None,
+        all_seen_exhausted: bool = False,
+        recall_ms: float = 0.0,
+        render_ms: float = 0.0,
+        total_ms: float = 0.0,
+    ) -> None:
+        est_tokens = chars // 4
+        top1_s = f"{top1:.4f}" if top1 is not None else "none"
+        min_s = f"{min_kept:.4f}" if min_kept is not None else "none"
+        logger.info(
+            "Hindsight auto-recall: outcome=%s mode=%s raw_facts=%d kept_facts=%d dedup_facts=%d "
+            "raw_chunks=%d kept_chunks=%d dedup_chunks=%d docs=%d chars=%d est_tokens=%d "
+            "top1=%s min_kept=%s recall_ms=%.0f render_ms=%.0f total_ms=%.0f turn=%d session=%s",
+            outcome,
+            mode,
+            raw_facts,
+            kept_facts,
+            dedup_facts,
+            raw_chunks,
+            kept_chunks,
+            dedup_chunks,
+            docs,
+            chars,
+            est_tokens,
+            top1_s,
+            min_s,
+            recall_ms,
+            render_ms,
+            total_ms,
+            self._current_turn_number,
+            self._session_id,
+        )
+        self._emit_telemetry(
+            "auto_recall",
+            outcome=outcome,
+            mode=mode,
+            raw_facts=raw_facts,
+            kept_facts=kept_facts,
+            dedup_facts=dedup_facts,
+            raw_chunks=raw_chunks,
+            kept_chunks=kept_chunks,
+            dedup_chunks=dedup_chunks,
+            docs=docs,
+            chars=chars,
+            est_tokens=est_tokens,
+            top1=round(top1, 4) if top1 is not None else None,
+            min_kept=round(min_kept, 4) if min_kept is not None else None,
+            all_seen_exhausted=all_seen_exhausted,
+            recall_ms=round(recall_ms),
+            render_ms=round(render_ms),
+            total_ms=round(total_ms),
+        )
+
     def prefetch(self, query: str, *, session_id: str = "", messages: Optional[List[Dict[str, Any]]] = None) -> str:
+        prefetch_t0 = time.monotonic()
         query = content_text(query)
         with self._prefetch_lock:
             if session_id and session_id != self._session_id:
@@ -2617,10 +2830,14 @@ class HindsightMemoryProvider(MemoryProvider):
                 # don't let an older queued result leak into a later turn.
                 self._prefetch_generation += 1
                 self._prefetch_result, self._prefetch_count = "", 0
+                outcome = "empty_query" if not query else "disabled"
+                self._turn_auto_outcome = outcome
                 return ""
 
         if self._recall_sync:
             if self._recall_disabled():
+                with self._prefetch_lock:
+                    self._turn_auto_outcome = "disabled"
                 return self._finish_prefetch("", 0)
             # Snapshot normalized text before I/O. The caller may reuse/mutate its
             # transcript while a timed-out worker is still running.
@@ -2630,20 +2847,53 @@ class HindsightMemoryProvider(MemoryProvider):
                 with self._prefetch_lock:
                     if not self._turn_is_current(turn):
                         return ""
-                    return self._finish_prefetch("", 0)
+                    self._turn_auto_outcome = "gate_skip"
+                    self._turn_snapshot = TurnMemorySnapshot(
+                        auto_outcome="gate_skip",
+                        gate_decision=self._turn_gate_decision,
+                        gate_score=self._turn_gate_score,
+                        injected_facts=0,
+                        injected_chunks=0,
+                        injected_docs=0,
+                        injected_chars=0,
+                    )
+                    out = self._finish_prefetch("", 0)
+                self._log_auto_recall(
+                    outcome="gate_skip",
+                    mode=self._context_compiler_mode if self._context_compiler else "ranked",
+                    total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
+                )
+                return out
             with self._prefetch_lock:
                 seen_mems = set(self._injected_memory_ids) if self._recall_session_dedup else set()
                 seen_chunks = set(self._injected_chunk_ids) if self._recall_session_dedup else set()
             retrieval_query = build_recall_query(query, dialogue, max_chars=self._recall_max_input_chars)
+            recall_t0 = time.monotonic()
             recalled = self._do_recall(retrieval_query, turn=turn)
+            recall_ms = (time.monotonic() - recall_t0) * 1000.0
             with self._prefetch_lock:
                 if not self._turn_is_current(turn):
+                    self._turn_auto_outcome = "stale"
+                    self._log_auto_recall(
+                        outcome="stale",
+                        mode=self._context_compiler_mode if self._context_compiler else "ranked",
+                        raw_facts=len(recalled.candidates),
+                        raw_chunks=len(recalled.chunks),
+                        recall_ms=recall_ms,
+                        total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
+                    )
                     return ""
             text, count = recalled.text, recalled.count
             arranged = None
+            all_seen_exhausted = False
+            render_mode = (
+                "reflect"
+                if self._prefetch_method == "reflect"
+                else (self._context_compiler_mode if self._context_compiler else "ranked")
+            )
+            render_t0 = time.monotonic()
             if recalled.candidates:
                 compiled = None
-                all_seen_exhausted = False
                 if self._context_compiler and self._context_compiler_mode == "llm":
                     try:
                         compiled = compile_memory_context(
@@ -2668,6 +2918,7 @@ class HindsightMemoryProvider(MemoryProvider):
                     all_seen_exhausted = compiled is None and self._recall_session_dedup
                 arranged = compiled
                 if arranged is None and not all_seen_exhausted:
+                    render_mode = "ranked"
                     arranged = render_ranked_memory_context(
                         recalled.candidates,
                         chunks=recalled.chunks,
@@ -2676,12 +2927,48 @@ class HindsightMemoryProvider(MemoryProvider):
                         seen_memory_ids=seen_mems,
                         seen_chunk_ids=seen_chunks,
                     )
+                    all_seen_exhausted = arranged is None and self._recall_session_dedup
                 if arranged is not None:
                     text, count = arranged.text, arranged.count
                 elif self._recall_session_dedup:
                     text, count = "", 0
+            render_ms = (time.monotonic() - render_t0) * 1000.0
+
+            raw_scores = [s for c in recalled.candidates if (s := _parse_candidate_score(c.score)) is not None]
+            top1_score = max(raw_scores) if raw_scores else None
+            kept_candidates: list[MemoryCandidate] = []
+            kept_chunks_list: list[SourceChunk] = []
+            if arranged is not None:
+                selected_id_set = set(arranged.selected_ids)
+                kept_candidates = [c for c in recalled.candidates if c.candidate_id in selected_id_set]
+                kept_chunk_id_set = set(arranged.chunk_ids)
+                kept_chunks_list = [ch for ch in recalled.chunks if ch.chunk_id in kept_chunk_id_set]
+                kept_facts = len(kept_candidates)
+                kept_chunks = len(kept_chunks_list)
+                dedup_facts = arranged.dedup_dropped_facts
+                dedup_chunks = arranged.dedup_dropped_chunks
+                kept_doc_ids = list(arranged.document_ids)
+            elif all_seen_exhausted:
+                kept_facts = 0
+                kept_chunks = 0
+                dedup_facts = sum(1 for c in recalled.candidates if c.memory_id and c.memory_id in seen_mems)
+                dedup_chunks = sum(1 for ch in recalled.chunks if ch.chunk_id in seen_chunks)
+                kept_doc_ids = []
+            else:
+                kept_candidates = list(recalled.candidates) if text else []
+                kept_chunks_list = list(recalled.chunks) if text else []
+                kept_facts = len(kept_candidates)
+                kept_chunks = len(kept_chunks_list)
+                dedup_facts = 0
+                dedup_chunks = 0
+                kept_doc_ids = list(dict.fromkeys(c.document_id for c in kept_candidates if c.document_id))
+
+            kept_scores = [s for c in kept_candidates if (s := _parse_candidate_score(c.score)) is not None]
+            min_kept_score = min(kept_scores) if kept_scores else None
+
             with self._prefetch_lock:
                 if not self._turn_is_current(turn):
+                    self._turn_auto_outcome = "stale"
                     return ""
                 if self._recall_session_dedup and arranged is not None:
                     self._injected_memory_ids.update(arranged.memory_ids)
@@ -2689,7 +2976,52 @@ class HindsightMemoryProvider(MemoryProvider):
                     for doc_id in arranged.document_ids:
                         if doc_id and doc_id not in self._injected_doc_ids:
                             self._injected_doc_ids.append(doc_id)
-                return self._finish_prefetch(text, count)
+                final_block = self._finish_prefetch(text, count)
+                if recalled.failed:
+                    outcome = "error"
+                elif final_block:
+                    outcome = "injected"
+                elif all_seen_exhausted:
+                    outcome = "dedup_exhausted"
+                else:
+                    outcome = "empty"
+                self._turn_auto_outcome = outcome
+                turn_doc_keys = self._record_doc_match_keys_locked(kept_doc_ids) if final_block else []
+                self._turn_snapshot = TurnMemorySnapshot(
+                    auto_outcome=outcome,
+                    gate_decision=self._turn_gate_decision,
+                    gate_score=self._turn_gate_score,
+                    injected_facts=kept_facts if final_block else 0,
+                    injected_chunks=kept_chunks if final_block else 0,
+                    injected_docs=len(kept_doc_ids) if final_block else 0,
+                    injected_chars=len(final_block),
+                    fact_term_sets=tuple(extract_distinctive_terms(c.text) for c in kept_candidates)
+                    if final_block
+                    else (),
+                    chunk_term_sets=tuple(extract_distinctive_terms(ch.text) for ch in kept_chunks_list)
+                    if final_block
+                    else (),
+                    doc_match_keys=tuple(turn_doc_keys),
+                )
+            self._log_auto_recall(
+                outcome=outcome,
+                mode=render_mode,
+                raw_facts=len(recalled.candidates),
+                kept_facts=kept_facts if final_block else 0,
+                dedup_facts=dedup_facts,
+                raw_chunks=len(recalled.chunks),
+                kept_chunks=kept_chunks if final_block else 0,
+                dedup_chunks=dedup_chunks,
+                docs=len(kept_doc_ids) if final_block else 0,
+                chars=len(final_block),
+                top1=top1_score,
+                min_kept=min_kept_score,
+                all_seen_exhausted=all_seen_exhausted,
+                recall_ms=recall_ms,
+                render_ms=render_ms,
+                total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
+            )
+            return final_block
 
         # The first turn of a session has no previous turn to have warmed a result, so it would
         # inject nothing — and a new device's first question ("my doctor wants me on amoxicillin")
@@ -2703,10 +3035,31 @@ class HindsightMemoryProvider(MemoryProvider):
         self._join_prefetch(_PREFETCH_JOIN_SECONDS, log=True)
         with self._prefetch_lock:
             if not self._turn_is_current(turn):
+                self._turn_auto_outcome = "stale"
                 return ""
             result, count = self._prefetch_result, self._prefetch_count
             self._prefetch_result, self._prefetch_count = "", 0
-            return self._finish_prefetch(result, count)
+            final_block = self._finish_prefetch(result, count)
+            outcome = "injected" if final_block else "empty"
+            self._turn_auto_outcome = outcome
+            self._turn_snapshot = TurnMemorySnapshot(
+                auto_outcome=outcome,
+                gate_decision="async",
+                gate_score=None,
+                injected_facts=count if final_block else 0,
+                injected_chunks=0,
+                injected_docs=0,
+                injected_chars=len(final_block),
+            )
+        self._log_auto_recall(
+            outcome=outcome,
+            mode="async_prefetch",
+            raw_facts=count,
+            kept_facts=count if final_block else 0,
+            chars=len(final_block),
+            total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
+        )
+        return final_block
 
     def recall_status(self) -> Optional[RecallStatus]:
         """Count injected by the last prefetch; None if nothing injected or ``recall_indicator=false``."""
@@ -2944,24 +3297,74 @@ class HindsightMemoryProvider(MemoryProvider):
         *turn_author* (``{"id", "name", "is_bot"}``) is who wrote the user side; *messages* is
         Hermes' transcript so far, read only for this turn's tool calls. Hermes sends each only
         to a signature that names it."""
-        why = (
-            "auto_retain disabled"
-            if not self._auto_retain
-            else "shutting down"
-            if self._shutting_down.is_set()
-            else None
-        )
-        if why:
-            logger.debug("sync_turn: skipped (%s)", why)
+        if self._shutting_down.is_set():
+            logger.debug("sync_turn: skipped (shutting down)")
             return
         if session_id:
             self._session_id = str(session_id).strip()
 
+        tool_lines = _tool_call_lines(messages)
+        with self._prefetch_lock:
+            turn_num = self._current_turn_number
+            snap = self._turn_snapshot
+            session_docs = list(self._session_doc_match_keys)
+            auto_outcome = self._turn_auto_outcome
+            gate_decision = self._turn_gate_decision
+            manual_recalls = self._turn_manual_recalls
+            manual_reflects = self._turn_manual_reflects
+            manual_retains = self._turn_manual_retains
+        util = score_turn_utilization(
+            snap,
+            session_docs,
+            user_content=user_content,
+            assistant_content=assistant_content,
+            tool_call_lines=tool_lines,
+        )
+        manual_after_skip = int(gate_decision == "skip" and manual_recalls > 0)
+        logger.info(
+            "Hindsight turn utilization: turn=%d auto_outcome=%s gate=%s injected_facts=%d injected_chunks=%d "
+            "injected_docs=%d injected_chars=%d doc_hits_turn=%d doc_hits_session=%d fact_novel_hits=%d/%d "
+            "chunk_novel_hits=%d/%d tool_hits=%d manual_recalls=%d manual_after_skip=%d used=%s "
+            "assistant_chars=%d tool_calls=%d session=%s",
+            turn_num,
+            auto_outcome,
+            gate_decision,
+            util["injected_facts"],
+            util["injected_chunks"],
+            util["injected_docs"],
+            util["injected_chars"],
+            util["doc_hits_turn"],
+            util["doc_hits_session"],
+            util["facts_novel_hits"],
+            util["injected_facts"],
+            util["chunks_novel_hits"],
+            util["injected_chunks"],
+            util["tool_hits"],
+            manual_recalls,
+            manual_after_skip,
+            util["used_signal"],
+            util["assistant_chars"],
+            util["tool_calls"],
+            self._session_id,
+        )
+        self._emit_telemetry(
+            "turn_utilization",
+            auto_outcome=auto_outcome,
+            gate_decision=gate_decision,
+            manual_recalls=manual_recalls,
+            manual_reflects=manual_reflects,
+            manual_retains=manual_retains,
+            manual_after_skip=bool(manual_after_skip),
+            **util,
+        )
+
+        if not self._auto_retain:
+            logger.debug("sync_turn: skipped (auto_retain disabled)")
+            return
+
         self._session_turns.append(
             json.dumps(
-                self._build_turn_messages(
-                    user_content, assistant_content, _bot_label(turn_author), _tool_call_lines(messages)
-                ),
+                self._build_turn_messages(user_content, assistant_content, _bot_label(turn_author), tool_lines),
                 ensure_ascii=False,
             )
         )
@@ -3084,9 +3487,41 @@ class HindsightMemoryProvider(MemoryProvider):
         mode exposes none."""
         return ["hindsight_recall", "hindsight_search_pages", "hindsight_read_page", "hindsight_list_pages"]
 
+    def _log_tool_call(
+        self, *, tool: str, results: int, chunks: int, chars: int, elapsed_ms: float
+    ) -> None:
+        with self._prefetch_lock:
+            after_auto = self._turn_auto_outcome
+            after_gate_skip = self._turn_gate_decision == "skip"
+            turn_num = self._current_turn_number
+        logger.info(
+            "Hindsight tool_call: tool=%s results=%d chunks=%d chars=%d elapsed_ms=%.0f "
+            "after_auto=%s after_gate_skip=%d turn=%d session=%s",
+            tool,
+            results,
+            chunks,
+            chars,
+            elapsed_ms,
+            after_auto,
+            int(after_gate_skip),
+            turn_num,
+            self._session_id,
+        )
+        self._emit_telemetry(
+            "tool_call",
+            tool=tool,
+            results=results,
+            chunks=chunks,
+            chars=chars,
+            elapsed_ms=round(elapsed_ms),
+            after_auto=after_auto,
+            after_gate_skip=after_gate_skip,
+        )
+
     def _tool_retain(self, args: dict) -> str:
         if self._writes_disabled:
             return "hindsight_retain is disabled for kanban workers; set retain_kanban to allow it."
+        t0 = time.monotonic()
         content, context = args["content"], args.get("context")
         item = self._build_retain_kwargs(
             content, context=context, tags=args.get("tags"), occurred_at=args.get("occurred_at")
@@ -3104,32 +3539,71 @@ class HindsightMemoryProvider(MemoryProvider):
                 self._track_retain_ops(resp, bank_id)
 
         self._write_to_banks(list(self._write_bank_ids), _write)
-        logger.debug("Tool hindsight_retain: success")
+        with self._prefetch_lock:
+            self._turn_manual_retains += 1
+        self._log_tool_call(
+            tool="hindsight_retain",
+            results=1,
+            chunks=0,
+            chars=len(content),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        )
         # An async retain is only accepted here; the memory is searchable once the server processes it.
         return "Memory queued for storage." if self._retain_async else "Memory stored successfully."
 
     def _tool_recall(self, args: dict) -> str:
+        t0 = time.monotonic()
         query = args["query"]
         logger.debug("Tool hindsight_recall: bank=%s, query_len=%d, budget=%s", self._bank_id, len(query), self._budget)
         payload = self._recall_payload(query)
         logger.debug("Tool hindsight_recall: %d results, %d chunks", len(payload.results), len(payload.chunks))
+        with self._prefetch_lock:
+            self._turn_manual_recalls += 1
+            recalled_docs = [
+                str(getattr(r, "document_id", None) or "")
+                for r in payload.results
+                if getattr(r, "document_id", None)
+            ]
+            if recalled_docs:
+                self._record_doc_match_keys_locked(recalled_docs)
         if not payload.results:
-            return "No relevant memories found."
-        tz = _hermes_now().tzinfo
-        lines = "\n".join(f"{i}. {_format_memory(r, tz)}" for i, r in enumerate(payload.results, 1))
-        chunk_section = render_source_chunks(payload.chunks)
-        return f"{lines}\n\n{chunk_section}" if chunk_section else lines
+            out = "No relevant memories found."
+        else:
+            tz = _hermes_now().tzinfo
+            lines = "\n".join(f"{i}. {_format_memory(r, tz)}" for i, r in enumerate(payload.results, 1))
+            chunk_section = render_source_chunks(payload.chunks)
+            out = f"{lines}\n\n{chunk_section}" if chunk_section else lines
+        self._log_tool_call(
+            tool="hindsight_recall",
+            results=len(payload.results),
+            chunks=len(payload.chunks),
+            chars=len(out),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        )
+        return out
 
     def _tool_reflect(self, args: dict) -> str:
+        t0 = time.monotonic()
         query = args["query"]
         logger.debug(
             "Tool hindsight_reflect: bank=%s, query_len=%d, budget=%s", self._bank_id, len(query), self._reflect_budget
         )
         text = self._reflect(query) or ""
         logger.debug("Tool hindsight_reflect: response_len=%d", len(text))
-        return text or "No relevant memories found."
+        with self._prefetch_lock:
+            self._turn_manual_reflects += 1
+        out = text or "No relevant memories found."
+        self._log_tool_call(
+            tool="hindsight_reflect",
+            results=1 if text else 0,
+            chunks=0,
+            chars=len(text),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        )
+        return out
 
     def _tool_search_pages(self, args: dict) -> str:
+        t0 = time.monotonic()
         try:
             limit = min(max(int(args.get("limit") or 5), 1), 20)
         except (TypeError, ValueError):
@@ -3146,16 +3620,34 @@ class HindsightMemoryProvider(MemoryProvider):
             if len(snippet) > _PAGE_SNIPPET_CHARS:
                 snippet = snippet[:_PAGE_SNIPPET_CHARS].rstrip() + "…"
             lines.append(f"- {hit.name} ({hit.id}){f': {snippet}' if snippet else ''}")
-        return "\n".join(lines) or "No pages match."
+        out = "\n".join(lines) or "No pages match."
+        self._log_tool_call(
+            tool="hindsight_search_pages",
+            results=len(lines),
+            chunks=0,
+            chars=len(out),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        )
+        return out
 
     def _tool_read_page(self, args: dict) -> str:
+        t0 = time.monotonic()
         page = self._run_hindsight_operation(
             lambda c: _pages_method(c, "aget_page", "aget_knowledge_page")(
                 bank_id=self._bank_id, page_id=args["page_id"]
             )
         )
         # The body opens with its own title, so it goes out as-is (a "# name" line doubled it).
-        return (page.body or "").strip() or f"Page {page.name} is not built yet."
+        body = (page.body or "").strip()
+        out = body or f"Page {page.name} is not built yet."
+        self._log_tool_call(
+            tool="hindsight_read_page",
+            results=1 if body else 0,
+            chunks=0,
+            chars=len(body),
+            elapsed_ms=(time.monotonic() - t0) * 1000.0,
+        )
+        return out
 
     def _tool_list_pages(self, args: dict) -> str:
         # The pre-1.2.1 tree method takes no tag filters, so pass the bank only.
@@ -3263,6 +3755,8 @@ class HindsightMemoryProvider(MemoryProvider):
             self._injected_memory_ids = set()
             self._injected_chunk_ids = set()
             self._injected_doc_ids = []
+            self._session_doc_match_keys = []
+            self._turn_snapshot = None
 
         # 1. Flush buffered turns under the OLD identifiers, resolved BEFORE the
         # rotation (legacy: per-process unique; >=0.5.0: session-scoped + append).
@@ -3305,7 +3799,29 @@ class HindsightMemoryProvider(MemoryProvider):
     ) -> str:
         """Best effort: nothing to do, sync_turn already retained these turns. Required: store the
         messages about to be compacted, synchronously, before Hermes drops them; raise on failure."""
+        with self._prefetch_lock:
+            cleared_facts = len(self._injected_memory_ids)
+            cleared_chunks = len(self._injected_chunk_ids)
+            cleared_docs = len(self._injected_doc_ids)
         self._reset_session_dedup_state()
+        logger.info(
+            "Hindsight pre-compress dedup reset: cleared_facts=%d cleared_chunks=%d cleared_docs=%d "
+            "messages=%d checkpoint=%d session=%s",
+            cleared_facts,
+            cleared_chunks,
+            cleared_docs,
+            len(messages),
+            int(bool(require_checkpoint)),
+            self._session_id,
+        )
+        self._emit_telemetry(
+            "pre_compress",
+            cleared_facts=cleared_facts,
+            cleared_chunks=cleared_chunks,
+            cleared_docs=cleared_docs,
+            messages=len(messages),
+            checkpoint=bool(require_checkpoint),
+        )
         if not require_checkpoint:
             return ""
         if self._writes_disabled:
@@ -3412,6 +3928,8 @@ class HindsightMemoryProvider(MemoryProvider):
             self._injected_memory_ids = set()
             self._injected_chunk_ids = set()
             self._injected_doc_ids = []
+            self._session_doc_match_keys = []
+            self._turn_snapshot = None
         # The writer finishes in-flight work then exits on the sentinel; the
         # bounded join keeps shutdown predictable even if the daemon is wedged.
         if (writer := self._writer_thread) is not None and writer.is_alive():

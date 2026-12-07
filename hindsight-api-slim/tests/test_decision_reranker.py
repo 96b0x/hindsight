@@ -551,3 +551,56 @@ class TestCalibratedScoresAndPrune:
         )
         assert [r.candidate.retrieval.text for r in strong_res.results] == [TEA]
         assert strong_res.results[0].cross_encoder_score_normalized == pytest.approx(0.90)
+
+    async def test_funnel_stats_capture_prune_dedup_min_top1_and_tokens(self, monkeypatch):
+        from hindsight_api import config as config_module
+        from hindsight_api.engine.decision_model import _decision_usage_sink
+
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_CALIBRATED_SCORES", "true")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_MIN_TOP1", "0.55")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_TAIL_FLOOR", "0.40")
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_REL_RATIO", "0.50")
+        monkeypatch.setattr(config_module, "get_config", config_module.HindsightConfig.from_env)
+
+        class _MeteredClient(_Client):
+            async def ask_all(self, state, questions, *, scope, assets=None):
+                sink = _decision_usage_sink.get()
+                if sink is not None:
+                    tokens = 1200 if scope == "decision_recall_rerank" else 350
+                    sink[scope] = sink.get(scope, 0) + tokens
+                return await super().ask_all(state, questions, scope=scope, assets=assets)
+
+        weak_res = await CrossEncoderReranker(
+            cross_encoder=_reranker(_MeteredClient({"loose topic": 0.48, "noise": 0.31}))
+        ).rerank("missing topic", [_candidate("loose topic"), _candidate("noise")], prune=True, dedup=True)
+        assert weak_res.results == []
+        assert weak_res.funnel is not None
+        assert weak_res.funnel.scored == 2
+        assert weak_res.funnel.top1 == pytest.approx(0.48)
+        assert weak_res.funnel.min_top1_rejected is True
+        assert weak_res.funnel.pruned_dropped == 2
+        assert weak_res.funnel.after_prune == 0
+        assert weak_res.funnel.dedup_pairs_asked == 0
+        assert weak_res.funnel.dedup_dropped == 0
+        assert weak_res.funnel.jev_rerank_tokens == 1200
+        assert weak_res.funnel.jev_dedup_tokens == 0
+
+        strong_client = _MeteredClient({TEA: 0.90, TEA_AGAIN: 0.85, "unrelated": 0.30}, repeats={(TEA, TEA_AGAIN)})
+        strong_res = await CrossEncoderReranker(cross_encoder=_reranker(strong_client)).rerank(
+            "tea",
+            [_candidate(TEA), _candidate(TEA_AGAIN), _candidate("unrelated")],
+            prune=True,
+            dedup=True,
+        )
+        assert strong_res.funnel is not None
+        assert strong_res.funnel.scored == 3
+        assert strong_res.funnel.top1 == pytest.approx(0.90)
+        assert strong_res.funnel.min_kept == pytest.approx(0.90)
+        assert strong_res.funnel.min_top1_rejected is False
+        assert strong_res.funnel.pruned_dropped == 1
+        assert strong_res.funnel.after_prune == 2
+        assert strong_res.funnel.dedup_pairs_asked == 1
+        assert strong_res.funnel.dedup_dropped == 1
+        assert strong_res.funnel.after_dedup == 1
+        assert strong_res.funnel.jev_rerank_tokens == 1200
+        assert strong_res.funnel.jev_dedup_tokens == 350
