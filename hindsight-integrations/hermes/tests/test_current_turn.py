@@ -637,3 +637,85 @@ def test_turn_gate_lenient_on_turn1_and_gates_turn2(provider, monkeypatch):
     assert "Project stack fact" in t3
     assert len(gate_calls) == 2 and len(recall_queries) == 2
     instance.shutdown()
+
+
+def test_turn_gate_openrouter_attribution_and_decision_logging(provider, monkeypatch, caplog):
+    import io
+    import logging
+
+    captured_headers = []
+    next_behavior = [{"noul": 0.12}]
+
+    class GateClient(FakeClient):
+        async def arecall(self, **kw):
+            return SimpleNamespace(
+                results=[RecallResult(id="mem-1", text="Fact", type="world", document_id="doc.md")],
+                chunks={},
+            )
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured_headers.append({k.lower(): v for k, v in req.header_items()})
+        behavior = next_behavior[0]
+        if isinstance(behavior, Exception):
+            raise behavior
+        return _Resp(json.dumps({"answers": {"needs_memory": behavior}}).encode("utf-8"))
+
+    monkeypatch.setattr(plugin.urllib.request, "urlopen", fake_urlopen)
+    dialogue = [{"role": "user", "content": "Prior ask"}, {"role": "assistant", "content": "Prior reply"}]
+
+    # OpenRouter endpoint attaches Hindsight attribution headers and logs bypass/skip/allow/fail-open without leaking query text.
+    instance, _ = provider(
+        {
+            "recall_turn_gate": True,
+            "recall_turn_gate_threshold": 0.25,
+            "decision_model_base_url": "https://openrouter.ai/api",
+            "decision_model_api_key": "test-key",
+        },
+        client=GateClient(),
+    )
+    with caplog.at_level(logging.INFO, logger=plugin.logger.name):
+        instance.prefetch("SECRET_TURN1_TOKEN", messages=[])
+        instance.prefetch("SECRET_SKIP_TOKEN", messages=dialogue)
+        next_behavior[0] = {"noul": 0.88}
+        instance.prefetch("SECRET_ALLOW_TOKEN", messages=dialogue)
+        next_behavior[0] = RuntimeError("boom")
+        instance.prefetch("SECRET_FAIL_TOKEN", messages=dialogue)
+
+    assert len(captured_headers) == 3
+    for hdrs in captured_headers:
+        assert hdrs.get("http-referer") == "https://github.com/vectorize-io/hindsight"
+        assert hdrs.get("x-openrouter-title") == "Hindsight"
+
+    joined = "\n".join(r.getMessage() for r in caplog.records)
+    assert "decision=bypass reason=first_turn" in joined
+    assert "decision=skip score=0.1200 threshold=0.25" in joined
+    assert "decision=allow score=0.8800 threshold=0.25" in joined
+    assert "decision=allow_fail_open reason=RuntimeError" in joined
+    for secret in ("SECRET_TURN1_TOKEN", "SECRET_SKIP_TOKEN", "SECRET_ALLOW_TOKEN", "SECRET_FAIL_TOKEN"):
+        assert secret not in joined
+    instance.shutdown()
+
+    # Non-OpenRouter endpoint omits OpenRouter attribution headers.
+    captured_headers.clear()
+    next_behavior[0] = {"noul": 0.75}
+    direct_instance, _ = provider(
+        {
+            "recall_turn_gate": True,
+            "recall_turn_gate_threshold": 0.25,
+            "decision_model_base_url": "https://api.typesafe.ai",
+            "decision_model_api_key": "test-key",
+        },
+        client=GateClient(),
+    )
+    direct_instance.prefetch("Direct question", messages=dialogue)
+    assert len(captured_headers) == 1
+    assert "http-referer" not in captured_headers[0]
+    assert "x-openrouter-title" not in captured_headers[0]
+    direct_instance.shutdown()

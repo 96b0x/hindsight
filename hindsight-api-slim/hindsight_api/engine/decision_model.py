@@ -47,6 +47,7 @@ from ..tracing import get_span_recorder
 from .aiohttp_session import LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
 from .bank_attribution import decision_bank_attribution_headers
 from .decision_rerank_interface import MAX_QUERY_TOKENS, MAX_QUESTIONS, DecisionRerank, EvidenceImage
+from .providers.openai_compatible_headers import is_openrouter_base_url, with_openrouter_attribution
 from .remote_retry import RetryPolicy, acall_with_retry, is_transient_remote_error, status_code_of
 from .token_encoding import count_tokens, truncate_to_tokens
 
@@ -424,12 +425,15 @@ class DecisionModel:
         # reached from every loop in the process (worker threads run their own via
         # asyncio.run), and an asyncio.Semaphore binds to the first loop that waits on it.
         self._semaphore = CrossLoopSemaphore(max_concurrent)
+        session_headers: dict[str, str] = {
+            **({"x-goog-api-key": api_key} if provider == "gemini" else {"Authorization": f"Bearer {api_key}"}),
+            "Content-Type": "application/json",
+        }
+        if is_openrouter_base_url(self.base_url):
+            session_headers = with_openrouter_attribution(session_headers)
         self._session = LoopLocalSession(
             timeout=per_phase_timeout(timeout),
-            headers={
-                **({"x-goog-api-key": api_key} if provider == "gemini" else {"Authorization": f"Bearer {api_key}"}),
-                "Content-Type": "application/json",
-            },
+            headers=session_headers,
         )
 
     @property
