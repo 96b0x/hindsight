@@ -121,6 +121,8 @@ class CompiledMemoryContext:
     memory_ids: tuple[str, ...] = ()
     chunk_ids: tuple[str, ...] = ()
     document_ids: tuple[str, ...] = ()
+    dedup_dropped_facts: int = 0
+    dedup_dropped_chunks: int = 0
 
 
 class DialogueMessage(BaseModel):
@@ -440,10 +442,10 @@ def _dedup_and_render_chunks(
     *,
     max_chunks: int | None = None,
     seen_chunk_ids: Collection[str] = (),
-) -> tuple[list[SourceChunk], str]:
+) -> tuple[list[SourceChunk], str, int]:
     """Select chunks for ``selected_candidates``, split off chunks already loaded in the session."""
     if not chunks or not selected_candidates:
-        return [], ""
+        return [], "", 0
     picked = _select_chunks_for_candidates(
         candidate_pool,
         {c.candidate_id for c in selected_candidates},
@@ -451,7 +453,7 @@ def _dedup_and_render_chunks(
         max_chunks=max_chunks,
     )
     if not picked:
-        return [], ""
+        return [], "", 0
     seen_set = set(seen_chunk_ids) if seen_chunk_ids else set()
     fresh = [chunk for chunk in picked if chunk.chunk_id not in seen_set]
     reused = [chunk.chunk_id for chunk in picked if chunk.chunk_id in seen_set]
@@ -459,7 +461,7 @@ def _dedup_and_render_chunks(
     if reused:
         pointer = "Already in session context: " + ", ".join(reused[:6])
         section = f"{section}\n\n{pointer}" if section else f"## Supporting source chunks\n{pointer}"
-    return fresh, section
+    return fresh, section, len(reused)
 
 
 def render_ranked_memory_context(
@@ -477,7 +479,7 @@ def render_ranked_memory_context(
         return None
     seen_mem_set = set(seen_memory_ids) if seen_memory_ids else set()
     fresh_candidates = [c for c in bounded if not (c.memory_id and c.memory_id in seen_mem_set)]
-    fresh_chunks, chunk_section = _dedup_and_render_chunks(
+    fresh_chunks, chunk_section, reused_chunks = _dedup_and_render_chunks(
         bounded,
         bounded,
         chunks,
@@ -506,6 +508,8 @@ def render_ranked_memory_context(
         memory_ids=tuple(c.memory_id for c in fresh_candidates if c.memory_id),
         chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
         document_ids=tuple(dict.fromkeys(c.document_id for c in fresh_candidates if c.document_id)),
+        dedup_dropped_facts=len(bounded) - len(fresh_candidates),
+        dedup_dropped_chunks=reused_chunks,
     )
 
 
@@ -644,7 +648,7 @@ def render_structured_memory_context(
 
     seen_mem_set = set(seen_memory_ids) if seen_memory_ids else set()
     fresh_ordered = [c for c in ordered if not (c.memory_id and c.memory_id in seen_mem_set)]
-    fresh_chunks, chunk_section = _dedup_and_render_chunks(
+    fresh_chunks, chunk_section, reused_chunks = _dedup_and_render_chunks(
         usable,
         ordered,
         chunks,
@@ -717,4 +721,6 @@ def render_structured_memory_context(
         memory_ids=tuple(item.memory_id for item in fresh_ordered if item.memory_id),
         chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
         document_ids=tuple(dict.fromkeys(item.document_id for item in fresh_ordered if item.document_id)),
+        dedup_dropped_facts=len(ordered) - len(fresh_ordered),
+        dedup_dropped_chunks=reused_chunks,
     )

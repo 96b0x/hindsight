@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import dataclasses
 import io
 import json
@@ -52,6 +53,12 @@ from .remote_retry import RetryPolicy, acall_with_retry, is_transient_remote_err
 from .token_encoding import count_tokens, truncate_to_tokens
 
 logger = logging.getLogger(__name__)
+
+# Optional per-task token accumulator: scope -> input_tokens summed across
+# ask()/ask_all() sub-requests without altering their public return types.
+_decision_usage_sink: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "hindsight_decision_usage_sink", default=None
+)
 
 
 class DecisionQuestion(BaseModel):
@@ -987,6 +994,9 @@ class DecisionModel:
             raise
         finally:
             if error is not None or answer is not None:
+                input_tokens = answer.usage.input_tokens if answer is not None else 0
+                if input_tokens and (usage_sink := _decision_usage_sink.get()) is not None:
+                    usage_sink[scope] = usage_sink.get(scope, 0) + input_tokens
                 record_decision_call(
                     provider=self.provider,
                     model=self.model,
@@ -1000,7 +1010,7 @@ class DecisionModel:
                     # Defaults left out: an answer only fills the fields of its question's type. A
                     # structure, not a JSON string: the row stores it as an object, like rerank scores.
                     response=answer.model_dump(mode="json", exclude_defaults=True) if answer is not None else None,
-                    input_tokens=answer.usage.input_tokens if answer is not None else 0,
+                    input_tokens=input_tokens,
                     started=started,
                     error=error,
                 )
