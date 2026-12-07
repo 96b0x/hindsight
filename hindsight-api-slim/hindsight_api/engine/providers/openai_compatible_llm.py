@@ -1065,7 +1065,7 @@ class OpenAICompatibleLLM(LLMInterface):
             parse_cache_affinity(cache_affinity), self.provider, self.base_url
         )
 
-        if self.provider == "openrouter":
+        if _is_openrouter(self.provider, self.base_url):
             default_headers = with_openrouter_attribution(default_headers)
 
         # Create OpenAI client — extract query params from base_url (e.g. Azure api-version)

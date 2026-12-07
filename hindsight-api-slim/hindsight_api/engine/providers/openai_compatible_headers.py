@@ -1,8 +1,15 @@
 """Shared HTTP headers for Hindsight's OpenAI-compatible transports."""
 
+from urllib.parse import urlparse
+
 from hindsight_api import __version__
 
 OPENAI_COMPATIBLE_USER_AGENT = f"hindsight/openai-compatible/{__version__}"
+
+
+def is_openrouter_base_url(base_url: str | None) -> bool:
+    """True when ``base_url`` targets OpenRouter (``openrouter.ai``)."""
+    return urlparse(base_url or "").hostname == "openrouter.ai"
 
 
 def with_openai_compatible_user_agent(default_headers: dict[str, str] | None) -> dict[str, str]:
