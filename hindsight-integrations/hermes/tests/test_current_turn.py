@@ -719,3 +719,179 @@ def test_turn_gate_openrouter_attribution_and_decision_logging(provider, monkeyp
     assert "http-referer" not in captured_headers[0]
     assert "x-openrouter-title" not in captured_headers[0]
     direct_instance.shutdown()
+
+
+def test_auto_recall_telemetry_jsonl_utilization_tools_and_pre_compress(provider, monkeypatch, caplog, tmp_path):
+    import io
+    import logging
+    import stat
+
+    monkeypatch.setattr(plugin, "get_hermes_home", lambda: tmp_path)
+
+    next_noul = [0.10]
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        return _Resp(
+            json.dumps(
+                {
+                    "answers": {"needs_memory": {"noul": next_noul[0]}},
+                    "usage": {"input_tokens": 312},
+                }
+            ).encode("utf-8")
+        )
+
+    monkeypatch.setattr(plugin.urllib.request, "urlopen", fake_urlopen)
+
+    class RichClient(FakeClient):
+        async def arecall(self, **kw):
+            return SimpleNamespace(
+                results=[
+                    RecallResult(
+                        id="mem-1",
+                        text="Service billing-v3 enforces rotation-90d policy inside vault-prod cluster.",
+                        type="world",
+                        document_id="topics/billing-rotation.md",
+                        chunk_id="chk-1",
+                        scores=RecallScores(final=0.91, reranker=0.91, semantic=0.82),
+                    ),
+                    RecallResult(
+                        id="mem-2",
+                        text="Canary rollout uses canary-east region with rollback-check script.",
+                        type="experience",
+                        document_id="topics/deploy-canary.md",
+                        chunk_id="chk-2",
+                        scores=RecallScores(final=0.72, reranker=0.72, semantic=0.70),
+                    ),
+                ],
+                chunks={
+                    "chk-1": ChunkData(id="chk-1", text="Full chunk details for billing-v3 rotation-90d vault-prod", chunk_index=0),
+                    "chk-2": ChunkData(id="chk-2", text="Full chunk details for canary-east rollback-check", chunk_index=0),
+                },
+            )
+
+        async def areflect(self, **kw):
+            return SimpleNamespace(text="Synthesized reflection output.")
+
+    instance, _ = provider(
+        {
+            "context_compiler": True,
+            "context_compiler_mode": "single_hop",
+            "recall_include_chunks": True,
+            "recall_session_dedup": True,
+            "recall_turn_gate": True,
+            "recall_turn_gate_threshold": 0.25,
+            "decision_model_base_url": "https://openrouter.ai/api",
+            "decision_model_api_key": "test-key",
+            "auto_retain": False,
+        },
+        client=RichClient(),
+    )
+
+    with caplog.at_level(logging.INFO, logger=plugin.logger.name):
+        # Turn 1: auto-recall injects 2 facts + 2 chunks; reply only echoes user words -> used=none.
+        instance.on_turn_start(1, "Explain our quarterly invoice process")
+        block1 = instance.prefetch("Explain our quarterly invoice process", messages=[])
+        assert "billing-v3" in block1
+        instance.sync_turn(
+            "Explain our quarterly invoice process",
+            "Our quarterly invoice process handles customer statements cleanly.",
+            messages=[],
+        )
+
+        # Turn 2: gate skips (0.10 < 0.25), then agent manually calls hindsight_recall -> manual_after_skip=1.
+        dialogue = [{"role": "user", "content": "Prior"}, {"role": "assistant", "content": "Reply"}]
+        instance.on_turn_start(2, "Check billing policy details")
+        assert instance.prefetch("Check billing policy details", messages=dialogue) == ""
+        tool_out = instance._tool_recall({"query": "billing rotation"})
+        assert "billing-v3" in tool_out
+        reflect_out = instance._tool_reflect({"query": "billing trends"})
+        assert "Synthesized" in reflect_out
+        instance.sync_turn(
+            "Check billing policy details",
+            "Per topics/billing-rotation.md, billing-v3 requires rotation-90d in vault-prod.",
+            messages=[],
+        )
+
+        # Pre-compress resets session dedup and logs cleared counts.
+        instance.on_pre_compress([{"role": "user", "content": "hi"}], require_checkpoint=False)
+
+        # Turn 3: after pre-compress reset, gate allows (0.88) -> re-injects facts, reply uses both provenance + novel overlap.
+        next_noul[0] = 0.88
+        instance.on_turn_start(3, "How should we rotate credentials?")
+        block3 = instance.prefetch("How should we rotate credentials?", messages=dialogue)
+        assert "billing-v3" in block3
+        instance.sync_turn(
+            "How should we rotate credentials?",
+            "Follow topics/billing-rotation.md: billing-v3 runs rotation-90d against vault-prod.",
+            messages=[],
+        )
+
+    instance.shutdown()
+
+    tel_path = tmp_path / "logs" / "hindsight_telemetry.jsonl"
+    assert tel_path.exists()
+    assert stat.S_IMODE(tel_path.stat().st_mode) == 0o600
+
+    raw_jsonl = tel_path.read_text(encoding="utf-8")
+    # Strict privacy: zero query text, memory excerpts, assistant text, or filenames in JSONL.
+    for private_token in (
+        "quarterly invoice",
+        "billing-v3",
+        "rotation-90d",
+        "vault-prod",
+        "topics/billing-rotation.md",
+        "Synthesized reflection",
+    ):
+        assert private_token not in raw_jsonl
+
+    events = [json.loads(line) for line in raw_jsonl.strip().splitlines()]
+    kinds = [e["kind"] for e in events]
+    assert "turn_gate" in kinds
+    assert "auto_recall" in kinds
+    assert "tool_call" in kinds
+    assert "pre_compress" in kinds
+    assert "turn_utilization" in kinds
+
+    auto_events = [e for e in events if e["kind"] == "auto_recall"]
+    assert auto_events[0]["outcome"] == "injected"
+    assert auto_events[0]["kept_facts"] == 2
+    assert auto_events[0]["kept_chunks"] == 2
+    assert auto_events[0]["top1"] == pytest.approx(0.91)
+    assert auto_events[1]["outcome"] == "gate_skip"
+
+    gate_events = [e for e in events if e["kind"] == "turn_gate"]
+    assert any(e["decision"] == "skip" and e["input_tokens"] == 312 for e in gate_events)
+
+    tool_events = [e for e in events if e["kind"] == "tool_call"]
+    recall_ev = next(e for e in tool_events if e["tool"] == "hindsight_recall")
+    assert recall_ev["after_gate_skip"] is True
+    assert recall_ev["results"] == 2 and recall_ev["chunks"] == 2
+
+    pre_ev = next(e for e in events if e["kind"] == "pre_compress")
+    assert pre_ev["cleared_facts"] == 2
+    assert pre_ev["cleared_chunks"] == 2
+    assert pre_ev["cleared_docs"] == 2
+
+    util_events = [e for e in events if e["kind"] == "turn_utilization"]
+    assert len(util_events) == 3
+    assert util_events[0]["used_signal"] == "none"
+    assert util_events[1]["manual_after_skip"] is True
+    assert util_events[1]["doc_hits_session"] >= 1
+    assert util_events[2]["used_signal"] == "both"
+    assert util_events[2]["doc_hits_turn"] >= 1
+    assert util_events[2]["facts_novel_hits"] >= 1
+
+    log_blob = "\n".join(r.getMessage() for r in caplog.records)
+    assert "Hindsight auto-recall: outcome=injected" in log_blob
+    assert "Hindsight tool_call: tool=hindsight_recall" in log_blob
+    assert "Hindsight pre-compress dedup reset: cleared_facts=2" in log_blob
+    assert "Hindsight turn utilization:" in log_blob
+    assert "billing-v3" not in log_blob
+    assert "topics/billing-rotation.md" not in log_blob
