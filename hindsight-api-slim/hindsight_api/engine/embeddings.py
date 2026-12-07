@@ -81,7 +81,11 @@ from .local_device import (
     resolve_model_device_type,
     select_local_device,
 )
-from .providers.openai_compatible_headers import with_openai_compatible_user_agent
+from .providers.openai_compatible_headers import (
+    is_openrouter_base_url,
+    with_openai_compatible_user_agent,
+    with_openrouter_attribution,
+)
 from .remote_retry import (
     RetryBudget,
     RetryPolicy,
@@ -1094,13 +1098,14 @@ class OpenAIEmbeddings(Embeddings):
         # and pass them as default_query so they're included in every request.
         # An explicit timeout: the SDK default (600s per attempt) lets one stalled request
         # hold a retain for most of an hour (#5588).
+        default_headers = with_openrouter_attribution(None) if is_openrouter_base_url(self.base_url) else None
         client_kwargs: dict[str, Any] = {
             "api_key": self.api_key,
             "max_retries": self.max_retries,
             "timeout": self.timeout,
             # Same transport identity as the LLM calls, so a gateway can attribute
             # embedding traffic to Hindsight (#5942).
-            "default_headers": with_openai_compatible_user_agent(None),
+            "default_headers": with_openai_compatible_user_agent(default_headers),
         }
         if self.base_url:
             parsed = urlparse(self.base_url)

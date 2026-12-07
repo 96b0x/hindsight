@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -2507,7 +2508,13 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def _should_recall_this_turn(self, query: str, dialogue: list[dict[str, Any]]) -> tuple[bool, float | None]:
         """Turn-level retrieval gate: always lenient on Turn 1, Jev Noul gate on Turn 2+."""
-        if not self._recall_turn_gate or not dialogue or not self._decision_model_api_key:
+        if not self._recall_turn_gate:
+            return True, None
+        if not dialogue:
+            logger.info("Hindsight turn gate: decision=bypass reason=first_turn session=%s", self._session_id)
+            return True, None
+        if not self._decision_model_api_key:
+            logger.info("Hindsight turn gate: decision=bypass reason=no_api_key session=%s", self._session_id)
             return True, None
         base = (self._decision_model_base_url or "https://openrouter.ai/api").rstrip("/")
         endpoint = f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
@@ -2534,24 +2541,51 @@ class HindsightMemoryProvider(MemoryProvider):
                 }
             },
         }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._decision_model_api_key}",
+        }
+        if urllib.parse.urlparse(endpoint).hostname == "openrouter.ai":
+            headers["HTTP-Referer"] = "https://github.com/vectorize-io/hindsight"
+            headers["X-OpenRouter-Title"] = "Hindsight"
+        t0 = time.monotonic()
         try:
             req = urllib.request.Request(
                 endpoint,
                 data=json.dumps(body).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {self._decision_model_api_key}",
-                },
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+            elapsed_ms = (time.monotonic() - t0) * 1000.0
             raw_noul = ((data.get("answers") or {}).get("needs_memory") or {}).get("noul")
             if raw_noul is None:
+                logger.warning(
+                    "Hindsight turn gate: decision=allow_fail_open reason=missing_score elapsed_ms=%.0f session=%s",
+                    elapsed_ms,
+                    self._session_id,
+                )
                 return True, None
             score = float(raw_noul)
-            return score >= self._recall_turn_gate_threshold, score
+            allow = score >= self._recall_turn_gate_threshold
+            logger.info(
+                "Hindsight turn gate: decision=%s score=%.4f threshold=%.2f elapsed_ms=%.0f loaded_docs=%d session=%s",
+                "allow" if allow else "skip",
+                score,
+                self._recall_turn_gate_threshold,
+                elapsed_ms,
+                len(loaded_docs),
+                self._session_id,
+            )
+            return allow, score
         except Exception as exc:
-            logger.debug("Hindsight turn gate failed open (%s)", type(exc).__name__)
+            elapsed_ms = (time.monotonic() - t0) * 1000.0
+            logger.warning(
+                "Hindsight turn gate: decision=allow_fail_open reason=%s elapsed_ms=%.0f session=%s",
+                type(exc).__name__,
+                elapsed_ms,
+                self._session_id,
+            )
             return True, None
 
     def _turn_is_current(self, turn: _RecallTurn) -> bool:
