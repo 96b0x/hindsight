@@ -241,7 +241,11 @@ class PostgresMemories(MemoriesExtension):
                 enable_text_search=enable_text_search,
             )
 
-            if enable_text_search and config.enable_raw_chunk_fts and config.raw_chunk_fts_limit > 0:
+            if (
+                enable_text_search
+                and getattr(config, "enable_raw_chunk_fts", False)
+                and getattr(config, "raw_chunk_fts_limit", 0) > 0
+            ):
                 chunk_fts_by_ft = await retrieve_raw_chunk_fts_sql(
                     conn=db_conn,
                     query_text=query_text,

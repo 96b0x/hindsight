@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import aiohttp
 from pydantic import BaseModel, ConfigDict, Field
@@ -1595,7 +1595,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             candidate_ids,
             allow_abstention=self.allow_abstention,
         )
-        return validated, response
+        return validated, response.usage
 
     async def _rank_group_set_coverage(
         self,
@@ -1715,7 +1715,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             shard_metas = [usable_metas[i] for i in shard_indices] if usable_metas is not None else None
             shard_limit = min(self.shard_top_k, len(shard_indices))
             try:
-                validated, response = await self._call_llm_ranked(
+                validated, usage = await self._call_llm_ranked(
                     query,
                     shard_docs,
                     shard_metas,
@@ -1730,8 +1730,8 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
                     winners or shard_indices[:shard_limit],
                     sup,
                     spam,
-                    response.usage.input_tokens or 0,
-                    response.usage.output_tokens or 0,
+                    usage.input_tokens or 0,
+                    usage.output_tokens or 0,
                 )
             except asyncio.CancelledError:
                 raise
@@ -1764,7 +1764,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
         finals_metas = [usable_metas[i] for i in finalists] if usable_metas is not None else None
         finals_limit = min(self.top_n, len(finalists))
         try:
-            f_val, f_resp = await self._call_llm_ranked(
+            f_val, f_usage = await self._call_llm_ranked(
                 query,
                 finals_docs,
                 finals_metas,
@@ -1775,8 +1775,8 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             ranked_global_indices = [finalists[int(cid[1:])] for cid in f_val.ranked_ids]
             global_sup |= {finalists[int(cid[1:])] for cid in f_val.superseded_ids}
             global_spam |= {finalists[int(cid[1:])] for cid in f_val.spam_ids}
-            in_tokens += f_resp.usage.input_tokens or 0
-            out_tokens += f_resp.usage.output_tokens or 0
+            in_tokens += f_usage.input_tokens or 0
+            out_tokens += f_usage.output_tokens or 0
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -1865,7 +1865,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             )
 
         try:
-            validated, response = await self._call_llm_ranked(
+            validated, usage = await self._call_llm_ranked(
                 query,
                 documents,
                 usable_metas,
@@ -1876,7 +1876,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             if validated.no_relevant_evidence and not validated.ranked_ids:
                 logger.info(
                     f"Reranker: LLM multi-criteria abstained on {count} candidates "
-                    f"(prompt_tokens={response.usage.input_tokens}, output_tokens={response.usage.output_tokens})"
+                    f"(prompt_tokens={usage.input_tokens}, output_tokens={usage.output_tokens})"
                 )
                 return [0.0] * count
             ranked_ids = validated.ranked_ids
@@ -1918,7 +1918,7 @@ class LLMMultiCriteriaCrossEncoder(CrossEncoderModel):
             f"Reranker: LLM multi-criteria ranked {count} candidates "
             f"(selected={len(ranked_ids)}, superseded={len(superseded_ids)}, "
             f"spam={len(validated.spam_ids)}, hard_prune={hard_prune}, intent={intent_hint}, "
-            f"prompt_tokens={response.usage.input_tokens}, output_tokens={response.usage.output_tokens})"
+            f"prompt_tokens={usage.input_tokens}, output_tokens={usage.output_tokens})"
         )
         return self._scores_from_order(
             complete_order,
