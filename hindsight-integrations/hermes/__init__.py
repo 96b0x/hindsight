@@ -925,7 +925,16 @@ def _mint_document_id(session_id: str) -> str:
 
 
 # Settings the local_embedded daemon's profile env is built from (embedded._build_embedded_profile_env).
-_DAEMON_ENV_SETTINGS = ("llm_provider", "llm_api_key", "llmApiKey", "llm_model", "llm_base_url", "idle_timeout")
+_DAEMON_ENV_SETTINGS = (
+    "llm_provider",
+    "llm_api_key",
+    "llmApiKey",
+    "llm_model",
+    "llm_base_url",
+    "idle_timeout",
+    "embeddings_api_key",
+    "decision_model_api_key",
+)
 
 # initialize() kwargs copied verbatim (str, stripped) onto ``self._<name>``.
 _SESSION_KWARGS = (
