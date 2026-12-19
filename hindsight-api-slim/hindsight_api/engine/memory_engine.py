@@ -1558,11 +1558,8 @@ def _iter_raw_sub_batches(
             if pending is not None:
                 yield pending
             _append_base = (append_base_text or {}).get(str(item.get("document_id") or ""))
-            full_document_body = (
-                append_document_body(_append_base, content_str)
-                if _append_base and item.get("update_mode") == "append"
-                else content_str
-            )
+            if item.get("update_mode") != "append":
+                _append_base = None
             if item_pre_chunks:
                 # Caller-supplied or semantic pre_chunks already define atomic chunk
                 # boundaries; slice them directly into disjoint runs so sub-batches
@@ -1575,8 +1572,9 @@ def _iter_raw_sub_batches(
                     yield _RawSubBatch(
                         contents=[chunk_item],
                         origins=[original_idx],
-                        full_document_body=full_document_body,
+                        item_body=content_str,
                         chunk_count=len(run),
+                        append_base=_append_base,
                     )
                 continue
 

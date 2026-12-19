@@ -165,9 +165,9 @@ def test_retain_chunk_strategy_config_validation(monkeypatch: pytest.MonkeyPatch
     assert cfg.retain_chunk_strategy == "semantic_decision"
     assert cfg.retain_chunk_max_chars == 5000
 
-    # Completion tokens must exceed retain_chunk_max_chars when semantic strategy is active.
+    # Completion tokens must exceed the estimated token budget of retain_chunk_max_chars (#7643).
     monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS", "4000")
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS", "1000")
     with pytest.raises(ValueError, match="HINDSIGHT_API_RETAIN_CHUNK_MAX_CHARS"):
         HindsightConfig.from_env()
 
@@ -298,7 +298,7 @@ def test_iter_raw_sub_batches_slices_pre_chunks_without_duplication() -> None:
     reconstructed: list[str] = []
     for batch in batches:
         assert len(batch.contents) == 1
-        assert batch.full_document_body == full_body
+        assert batch.item_body == full_body
         slice_chunks = batch.contents[0]["pre_chunks"]
         assert batch.chunk_count == len(slice_chunks)
         assert slice_chunks
