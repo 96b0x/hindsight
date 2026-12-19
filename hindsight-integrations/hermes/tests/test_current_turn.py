@@ -771,8 +771,12 @@ def test_auto_recall_telemetry_jsonl_utilization_tools_and_pre_compress(provider
                     ),
                 ],
                 chunks={
-                    "chk-1": ChunkData(id="chk-1", text="Full chunk details for billing-v3 rotation-90d vault-prod", chunk_index=0),
-                    "chk-2": ChunkData(id="chk-2", text="Full chunk details for canary-east rollback-check", chunk_index=0),
+                    "chk-1": ChunkData(
+                        id="chk-1", text="Full chunk details for billing-v3 rotation-90d vault-prod", chunk_index=0
+                    ),
+                    "chk-2": ChunkData(
+                        id="chk-2", text="Full chunk details for canary-east rollback-check", chunk_index=0
+                    ),
                 },
             )
 

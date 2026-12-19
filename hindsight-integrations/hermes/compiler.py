@@ -6,6 +6,7 @@ IDs and arrange sections; only retrieved text and provenance are rendered.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -43,6 +44,82 @@ conflicts or deep_source_ids must also appear in one of those three sections.
 Return no prose, notes, tags, or rewritten evidence."""
 
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_MEMORY_FENCE_TAG_RE = re.compile(r"</?memory-context\b[^>]*>", re.IGNORECASE)
+
+_SYNTHETIC_CALLBACK_RE = re.compile(
+    r"^\s*\[(?:IMPORTANT:\s*(?:Background process|\d+\s+background process)|ASYNC DELEGATION\b|Cronjob\s+\")",
+    re.IGNORECASE,
+)
+_SHORT_ACK_PHRASE = (
+    r"(?:"
+    r"ok(?:ay)?|k|thx|thanks?(?:\s+you)?|ty|got\s+it|sounds?\s+good|looks?\s+good|lgtm|"
+    r"yes(?:\s+please)?|yep|yeah|yup|no(?:\s+thanks?)?|nope|sure|great|nice|cool|perfect|"
+    r"done|understood|roger|ack|go\s+ahead|proceed|continue|do\s+it|saved|it\s+was\s+saved|"
+    r"please|ок(?:ей)?|спасибо|понял|понятно|да|нет|хорошо|отлично|супер|готово|давай|продолжай"
+    r")"
+)
+_SHORT_ACK_RE = re.compile(
+    rf"^{_SHORT_ACK_PHRASE}(?:[\s,!.\-–—]+{_SHORT_ACK_PHRASE})?[\s!.]*$",
+    re.IGNORECASE,
+)
+_ATTACHED_XML_BLOCK_RE = re.compile(
+    r"<(?:attached_file|attachment|file_content)\b[^>]*>.*?</(?:attached_file|attachment|file_content)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ATTACHED_HEADER_BLOCK_RE = re.compile(
+    r"(?:^|\n)---\s*(?:Attached Context|Context Warnings|Attached\s+(?:file|image|document)|Begin\s+attached)[^\n]*\n.*",
+    re.IGNORECASE | re.DOTALL,
+)
+_ATTACH_TOKEN_RE = re.compile(
+    r"(?:^|(?<=\s))@(?:file|folder|image|url):(?:`[^`\n]+`|\"[^\"\n]+\"|'[^'\n]+'|\S+)",
+    re.IGNORECASE,
+)
+
+
+def _strip_memory_fence_tags(text: str) -> str:
+    """Remove embedded <memory-context> tags so retrieved text never looks pre-wrapped."""
+    if not text or "memory-context" not in text.lower():
+        return text
+    return _MEMORY_FENCE_TAG_RE.sub("", text).strip()
+
+
+def _chunk_content_hash(text: str) -> str:
+    """Stable short content digest for deduplicating identical chunk bodies across IDs."""
+    norm = " ".join((text or "").split())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def strip_attachment_payloads(text: str) -> str:
+    """Strip inline attachment bodies and @file:/@image:/@url: tokens from user text.
+
+    Falls back to the original stripped text if stripping would leave nothing.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    cleaned = _ATTACHED_XML_BLOCK_RE.sub(" ", raw)
+    cleaned = _ATTACHED_HEADER_BLOCK_RE.sub("", cleaned)
+    cleaned = _ATTACH_TOKEN_RE.sub("", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned if cleaned else raw
+
+
+def classify_non_recallable_turn(query: str, *, has_dialogue: bool) -> str | None:
+    """Fast-path deterministic classifier for turns that never need auto-recall.
+
+    Returns ``"synthetic_callback"`` for background/delegation/cron callbacks,
+    ``"short_ack"`` for brief pure acknowledgments on Turn 2+, or ``None``.
+    """
+    raw = str(query or "").strip()
+    if not raw:
+        return "empty"
+    if _SYNTHETIC_CALLBACK_RE.match(raw):
+        return "synthetic_callback"
+    if has_dialogue and len(raw) <= 60 and "?" not in raw:
+        if _SHORT_ACK_RE.match(raw):
+            return "short_ack"
+    return None
 
 
 class MemoryCandidate(BaseModel):
@@ -120,6 +197,7 @@ class CompiledMemoryContext:
     selected_ids: tuple[str, ...]
     memory_ids: tuple[str, ...] = ()
     chunk_ids: tuple[str, ...] = ()
+    chunk_hashes: tuple[str, ...] = ()
     document_ids: tuple[str, ...] = ()
     dedup_dropped_facts: int = 0
     dedup_dropped_chunks: int = 0
@@ -252,7 +330,7 @@ def build_recall_query(
     current_query: str, recent_messages: Sequence[Mapping[str, Any]] | None, *, max_chars: int
 ) -> str:
     """Current intent gets priority; bounded, role-labelled recent dialogue follows."""
-    current = content_text(current_query)
+    current = strip_attachment_payloads(content_text(current_query))
     if not current:
         return ""
     prefix = "CURRENT USER REQUEST:\n"
@@ -361,7 +439,7 @@ def _evidence_line(candidate: MemoryCandidate, *, compact_provenance: bool = Fal
     for label, value in label_pairs:
         if value:
             labels.append(f"{label}={value}")
-    line = f"- [{' | '.join(labels)}] {candidate.text}"
+    line = f"- [{' | '.join(labels)}] {_strip_memory_fence_tags(candidate.text)}"
     # Render source-owned optional provenance only; compiler fields never enter here.
     if compact_provenance:
         ctx = (candidate.context or "").strip()
@@ -393,7 +471,7 @@ def _chunk_block(chunk: SourceChunk) -> str:
         labels.append(f"chunk_index={chunk.chunk_index}")
     if chunk.truncated:
         labels.append("truncated=true")
-    return f"### [{' | '.join(labels)}]\n{chunk.text}"
+    return f"### [{' | '.join(labels)}]\n{_strip_memory_fence_tags(chunk.text)}"
 
 
 def render_source_chunks(chunks: Sequence[SourceChunk]) -> str:
@@ -442,6 +520,7 @@ def _dedup_and_render_chunks(
     *,
     max_chunks: int | None = None,
     seen_chunk_ids: Collection[str] = (),
+    seen_chunk_hashes: Collection[str] = (),
 ) -> tuple[list[SourceChunk], str, int]:
     """Select chunks for ``selected_candidates``, split off chunks already loaded in the session."""
     if not chunks or not selected_candidates:
@@ -455,8 +534,16 @@ def _dedup_and_render_chunks(
     if not picked:
         return [], "", 0
     seen_set = set(seen_chunk_ids) if seen_chunk_ids else set()
-    fresh = [chunk for chunk in picked if chunk.chunk_id not in seen_set]
-    reused = [chunk.chunk_id for chunk in picked if chunk.chunk_id in seen_set]
+    seen_hash_set = set(seen_chunk_hashes) if seen_chunk_hashes else set()
+    fresh: list[SourceChunk] = []
+    reused: list[str] = []
+    for chunk in picked:
+        ch_hash = _chunk_content_hash(chunk.text)
+        if chunk.chunk_id in seen_set or ch_hash in seen_hash_set:
+            reused.append(chunk.chunk_id)
+        else:
+            seen_hash_set.add(ch_hash)
+            fresh.append(chunk)
     section = render_source_chunks(fresh)
     if reused:
         pointer = "Already in session context: " + ", ".join(reused[:6])
@@ -472,6 +559,7 @@ def render_ranked_memory_context(
     max_chunks: int | None = None,
     seen_memory_ids: Collection[str] = (),
     seen_chunk_ids: Collection[str] = (),
+    seen_chunk_hashes: Collection[str] = (),
 ) -> CompiledMemoryContext | None:
     """Deterministic fallback preserves the server's order, evidence and budget."""
     bounded = [candidate for candidate in candidates if candidate.text.strip()]
@@ -485,6 +573,7 @@ def render_ranked_memory_context(
         chunks,
         max_chunks=max_chunks,
         seen_chunk_ids=seen_chunk_ids,
+        seen_chunk_hashes=seen_chunk_hashes,
     )
     if not fresh_candidates and not fresh_chunks:
         return None
@@ -507,6 +596,7 @@ def render_ranked_memory_context(
         tuple(c.candidate_id for c in fresh_candidates),
         memory_ids=tuple(c.memory_id for c in fresh_candidates if c.memory_id),
         chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
+        chunk_hashes=tuple(_chunk_content_hash(ch.text) for ch in fresh_chunks),
         document_ids=tuple(dict.fromkeys(c.document_id for c in fresh_candidates if c.document_id)),
         dedup_dropped_facts=len(bounded) - len(fresh_candidates),
         dedup_dropped_chunks=reused_chunks,
@@ -621,6 +711,7 @@ def render_structured_memory_context(
     max_chunks: int | None = None,
     seen_memory_ids: Collection[str] = (),
     seen_chunk_ids: Collection[str] = (),
+    seen_chunk_hashes: Collection[str] = (),
 ) -> CompiledMemoryContext | None:
     """Zero-LLM single-hop compiler arranging reranked candidates into provenance sections."""
     usable = [candidate for candidate in candidates if candidate.text.strip()]
@@ -654,6 +745,7 @@ def render_structured_memory_context(
         chunks,
         max_chunks=max_chunks,
         seen_chunk_ids=seen_chunk_ids,
+        seen_chunk_hashes=seen_chunk_hashes,
     )
     if not fresh_ordered and not fresh_chunks:
         return None
@@ -720,6 +812,7 @@ def render_structured_memory_context(
         tuple(item.candidate_id for item in fresh_ordered),
         memory_ids=tuple(item.memory_id for item in fresh_ordered if item.memory_id),
         chunk_ids=tuple(ch.chunk_id for ch in fresh_chunks if ch.chunk_id),
+        chunk_hashes=tuple(_chunk_content_hash(ch.text) for ch in fresh_chunks),
         document_ids=tuple(dict.fromkeys(item.document_id for item in fresh_ordered if item.document_id)),
         dedup_dropped_facts=len(ordered) - len(fresh_ordered),
         dedup_dropped_chunks=reused_chunks,

@@ -27,7 +27,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
@@ -46,6 +47,7 @@ from .compiler import (
     MemoryCandidate,
     SourceChunk,
     build_recall_query,
+    classify_non_recallable_turn,
     compile_memory_context,
     content_text,
     memory_candidate,
@@ -54,13 +56,7 @@ from .compiler import (
     render_source_chunks,
     render_structured_memory_context,
     source_chunk,
-)
-from .telemetry import (
-    TurnMemorySnapshot,
-    emit_telemetry_event,
-    extract_distinctive_terms,
-    extract_doc_match_keys,
-    score_turn_utilization,
+    strip_attachment_payloads,
 )
 from .embedded import (
     _CLIENT_MODULES,
@@ -116,6 +112,13 @@ from .settings import (
     _strip_query_lines,
     _template_fields,
     resolve_chat_config,
+)
+from .telemetry import (
+    TurnMemorySnapshot,
+    emit_telemetry_event,
+    extract_distinctive_terms,
+    extract_doc_match_keys,
+    score_turn_utilization,
 )
 
 logger = logging.getLogger(__name__)
@@ -1009,6 +1012,24 @@ class _RecallResult:
     candidates: tuple[MemoryCandidate, ...] = ()
     chunks: tuple[SourceChunk, ...] = ()
     failed: bool = False
+    self_echo_dropped: int = 0
+
+
+@dataclass
+class _SessionDedupEntry:
+    """Process-local session dedup state surviving provider re-initialization."""
+
+    memory_ids: set[str] = field(default_factory=set)
+    chunk_ids: set[str] = field(default_factory=set)
+    chunk_hashes: set[str] = field(default_factory=set)
+    doc_ids: list[str] = field(default_factory=list)
+    doc_match_keys: list[frozenset[str]] = field(default_factory=list)
+
+
+_SESSION_DEDUP_CACHE_MAX = 64
+_SESSION_DEDUP_CACHE_LOCK = threading.Lock()
+# Keyed by (str(get_hermes_home()), bank_id, session_id) for profile + test isolation.
+_SESSION_DEDUP_CACHE: OrderedDict[tuple[str, str, str], _SessionDedupEntry] = OrderedDict()
 
 
 def _parse_candidate_score(score_str: str) -> float | None:
@@ -1144,8 +1165,10 @@ class HindsightMemoryProvider(MemoryProvider):
         self._last_recall_returned, self._last_recall_count = False, 0
         self._injected_memory_ids: set[str] = set()
         self._injected_chunk_ids: set[str] = set()
+        self._injected_chunk_hashes: set[str] = set()
         self._injected_doc_ids: list[str] = []
         self._session_doc_match_keys: list[frozenset[str]] = []
+        self._turn_recall_cache: dict[str, str] = {}
         self._current_turn_number: int = 0
         self._turn_gate_decision: str = "not_run"
         self._turn_gate_score: float | None = None
@@ -2246,6 +2269,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._apply_connection_settings(cfg)
         self._apply_retain_settings(cfg)
         self._apply_recall_settings(cfg)
+        self._restore_session_dedup_state()
 
         client_version = "unknown"
         with contextlib.suppress(Exception):
@@ -2595,11 +2619,23 @@ class HindsightMemoryProvider(MemoryProvider):
         self._recall_prompt_preamble = cfg.get("recall_prompt_preamble", "")
         self._recall_indicator = bool(cfg.get("recall_indicator", True))
         self._recall_session_dedup = bool(cfg.get("recall_session_dedup", False))
+        self._recall_exclude_current_session = bool(cfg.get("recall_exclude_current_session", True))
         self._recall_compact_provenance = bool(cfg.get("recall_compact_provenance", False))
         self._recall_single_hop_max_selected = max(1, _parse_int_setting(cfg.get("recall_single_hop_max_selected"), 24))
         self._recall_max_chunks = max(0, _parse_int_setting(cfg.get("recall_max_chunks"), 0))
+        self._recall_followup_max_selected = max(1, _parse_int_setting(cfg.get("recall_followup_max_selected"), 8))
+        self._recall_followup_max_chunks = max(0, _parse_int_setting(cfg.get("recall_followup_max_chunks"), 3))
         self._recall_turn_gate = bool(cfg.get("recall_turn_gate", False))
         self._recall_turn_gate_threshold = _parse_float_setting(cfg.get("recall_turn_gate_threshold"), 0.25)
+        self._decision_model_provider = (
+            str(
+                cfg.get("decision_model_provider")
+                or _scoped_setting("HINDSIGHT_API_DECISION_MODEL_PROVIDER", "")
+                or "typesafe"
+            )
+            .strip()
+            .lower()
+        )
         self._decision_model_base_url = str(
             cfg.get("decision_model_base_url")
             or _scoped_setting("HINDSIGHT_API_DECISION_MODEL_BASE_URL", "")
@@ -2608,7 +2644,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._decision_model_model = str(
             cfg.get("decision_model_model")
             or _scoped_setting("HINDSIGHT_API_DECISION_MODEL_MODEL", "")
-            or "typesafe/jev-1.14"
+            or "~typesafe/jev-latest"
         ).strip()
         self._decision_model_api_key = str(
             cfg.get("decision_model_api_key")
@@ -2769,7 +2805,9 @@ class HindsightMemoryProvider(MemoryProvider):
             logger.debug("Prefetch: skipped (%s)", why)
         return why is not None
 
-    def _recall_payload(self, query: str, timeout: float | None = None, *, turn: _RecallTurn | None = None) -> _RecallPayload:
+    def _recall_payload(
+        self, query: str, timeout: float | None = None, *, turn: _RecallTurn | None = None
+    ) -> _RecallPayload:
         """Semantic recall across the write set (primary bank first, then
         mirrors/additional banks), then any recall-only banks. A result whose text an
         earlier bank already returned is dropped; chunks are deduplicated by ``chunk_id``
@@ -2865,9 +2903,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 continue
             raw_results = resp.results or []
             bank_results = (
-                _filter_by_min_scores(raw_results, self._recall_min_scores)
-                if self._recall_min_scores
-                else raw_results
+                _filter_by_min_scores(raw_results, self._recall_min_scores) if self._recall_min_scores else raw_results
             )
             # Drop only what an earlier bank already returned; one bank's own answer passes
             # through untouched, so a single-bank recall is exactly the server's response.
@@ -2916,6 +2952,28 @@ class HindsightMemoryProvider(MemoryProvider):
             raise
         return resp.text
 
+    def _is_current_session_chunk_id(self, chunk_id: str) -> bool:
+        sid = self._session_id
+        cid = (chunk_id or "").strip()
+        if not sid or not cid:
+            return False
+        if self._document_id and self._document_id in cid:
+            return True
+        return cid.startswith(f"{sid}_") or cid.startswith(f"{sid}-") or f"_{sid}_" in cid or f"_{sid}-" in cid
+
+    def _is_current_session_candidate(self, candidate: MemoryCandidate) -> bool:
+        sid = self._session_id
+        if not sid:
+            return False
+        doc = (candidate.document_id or "").strip()
+        if doc and (doc == sid or doc == self._document_id or doc.startswith(f"{sid}-")):
+            return True
+        if str(candidate.metadata.get("session_id") or "").strip() == sid:
+            return True
+        if f"session:{sid}" in candidate.tags:
+            return True
+        return self._is_current_session_chunk_id(candidate.chunk_id)
+
     def _do_recall(self, query: str, *, turn: _RecallTurn | None = None) -> _RecallResult:
         """One recall/reflect for *query* (background prefetch and ``recall_sync`` paths)
         with original evidence; count is 0 for reflect (synthesis) and on error."""
@@ -2938,12 +2996,26 @@ class HindsightMemoryProvider(MemoryProvider):
                 if (candidate := memory_candidate(result, index)) is not None
             )
             chunks = payload.chunks if candidates else ()
-            logger.debug("Recall: returned %d usable results, %d chunks", len(candidates), len(chunks))
+            self_echo_dropped = 0
+            if self._recall_exclude_current_session and self._session_id:
+                filtered_candidates = tuple(c for c in candidates if not self._is_current_session_candidate(c))
+                self_echo_dropped += len(candidates) - len(filtered_candidates)
+                candidates = filtered_candidates
+                if chunks:
+                    filtered_chunks = tuple(ch for ch in chunks if not self._is_current_session_chunk_id(ch.chunk_id))
+                    self_echo_dropped += len(chunks) - len(filtered_chunks)
+                    chunks = filtered_chunks if candidates else ()
+            logger.debug(
+                "Recall: returned %d usable results, %d chunks (self_echo_dropped=%d)",
+                len(candidates),
+                len(chunks),
+                self_echo_dropped,
+            )
             body = "\n".join(f"- {r.text}" for r in candidates)
             chunk_section = render_source_chunks(chunks)
             if body and chunk_section:
                 body = f"{body}\n\n{chunk_section}"
-            return _RecallResult(body, len(candidates), candidates, chunks)
+            return _RecallResult(body, len(candidates), candidates, chunks, self_echo_dropped=self_echo_dropped)
         except Exception as exc:
             # Transport error bodies can echo the query or authorization headers.
             logger.warning("Hindsight recall failed (%s)", type(exc).__name__)
@@ -3005,16 +3077,74 @@ class HindsightMemoryProvider(MemoryProvider):
                 self._session_doc_match_keys.append(keys)
                 existing.add(keys)
         return turn_keys
-    def _reset_session_dedup_state(self) -> None:
+
+    def _session_dedup_cache_key(self) -> tuple[str, str, str] | None:
+        sid = (self._session_id or "").strip()
+        bank = (self._bank_id or "").strip()
+        if not sid or not bank:
+            return None
+        return (str(get_hermes_home()), bank, sid)
+
+    def _restore_session_dedup_state(self) -> None:
+        if not self._recall_session_dedup:
+            return
+        key = self._session_dedup_cache_key()
+        if key is None:
+            return
+        with _SESSION_DEDUP_CACHE_LOCK:
+            entry = _SESSION_DEDUP_CACHE.get(key)
+            if entry is None:
+                return
+            _SESSION_DEDUP_CACHE.move_to_end(key)
+            mem_ids = set(entry.memory_ids)
+            chunk_ids = set(entry.chunk_ids)
+            chunk_hashes = set(entry.chunk_hashes)
+            doc_ids = list(entry.doc_ids)
+            doc_match_keys = list(entry.doc_match_keys)
+        with self._prefetch_lock:
+            self._injected_memory_ids = mem_ids
+            self._injected_chunk_ids = chunk_ids
+            self._injected_chunk_hashes = chunk_hashes
+            self._injected_doc_ids = doc_ids
+            self._session_doc_match_keys = doc_match_keys
+
+    def _persist_session_dedup_state_locked(self) -> None:
+        """Persist current session dedup sets to module-level LRU (caller holds _prefetch_lock)."""
+        if not self._recall_session_dedup:
+            return
+        key = self._session_dedup_cache_key()
+        if key is None:
+            return
+        entry = _SessionDedupEntry(
+            memory_ids=set(self._injected_memory_ids),
+            chunk_ids=set(self._injected_chunk_ids),
+            chunk_hashes=set(self._injected_chunk_hashes),
+            doc_ids=list(self._injected_doc_ids),
+            doc_match_keys=list(self._session_doc_match_keys),
+        )
+        with _SESSION_DEDUP_CACHE_LOCK:
+            _SESSION_DEDUP_CACHE[key] = entry
+            _SESSION_DEDUP_CACHE.move_to_end(key)
+            while len(_SESSION_DEDUP_CACHE) > _SESSION_DEDUP_CACHE_MAX:
+                _SESSION_DEDUP_CACHE.popitem(last=False)
+
+    def _reset_session_dedup_state(self, *, clear_cache: bool = False) -> None:
+        if clear_cache:
+            key = self._session_dedup_cache_key()
+            if key is not None:
+                with _SESSION_DEDUP_CACHE_LOCK:
+                    _SESSION_DEDUP_CACHE.pop(key, None)
         with self._prefetch_lock:
             self._injected_memory_ids = set()
             self._injected_chunk_ids = set()
+            self._injected_chunk_hashes = set()
             self._injected_doc_ids = []
             self._session_doc_match_keys = []
             self._turn_snapshot = None
+            self._turn_recall_cache = {}
 
     def _should_recall_this_turn(self, query: str, dialogue: list[dict[str, Any]]) -> tuple[bool, float | None]:
-        """Turn-level retrieval gate: always lenient on Turn 1, Jev Noul gate on Turn 2+."""
+        """Turn-level retrieval gate: always lenient on Turn 1, decision-model Noul gate on Turn 2+."""
         if not self._recall_turn_gate:
             with self._prefetch_lock:
                 self._turn_gate_decision = "disabled"
@@ -3053,37 +3183,54 @@ class HindsightMemoryProvider(MemoryProvider):
             )
             return True, None
         base = (self._decision_model_base_url or "https://openrouter.ai/api").rstrip("/")
-        endpoint = f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
+        parsed_base = urllib.parse.urlparse(base)
+        is_gemini = (
+            self._decision_model_provider == "gemini" or parsed_base.hostname == "generativelanguage.googleapis.com"
+        )
+        if is_gemini:
+            endpoint = f"{base}/decisions" if base.endswith("/v1beta") else f"{base}/v1beta/decisions"
+        else:
+            endpoint = f"{base}/systemone" if base.endswith("/v1") else f"{base}/v1/systemone"
         with self._prefetch_lock:
-            loaded_docs = list(self._injected_doc_ids[-12:])
+            loaded_docs = list(self._injected_doc_ids[-8:])
+        clean_query = strip_attachment_payloads(query)[:1200]
         state_payload = {
-            "current_user_request": query[:1500],
-            "recent_dialogue": [
-                {"role": str(m.get("role") or ""), "content": str(m.get("content") or "")[:600]} for m in dialogue[-4:]
-            ],
-            "already_loaded_documents": loaded_docs,
-        }
-        body = {
-            "model": self._decision_model_model or "typesafe/jev-1.14",
-            "state": json.dumps(state_payload, ensure_ascii=False),
-            "questions": {
-                "needs_memory": {
-                    "type": "noul",
-                    "instructions": (
-                        "Answering the current user request requires retrieving additional long-term memory "
-                        "(stored facts, past decisions, history, project specs, or personal notes) that is "
-                        "NOT already present in the recent conversation."
-                    ),
+            "current_user_message": clean_query,
+            "background_context_already_in_chat": [
+                {
+                    "role": str(m.get("role") or ""),
+                    "content": strip_attachment_payloads(str(m.get("content") or ""))[:300],
                 }
-            },
+                for m in dialogue[-2:]
+            ],
+            "already_loaded_memory_docs": loaded_docs,
         }
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._decision_model_api_key}",
-        }
-        if urllib.parse.urlparse(endpoint).hostname == "openrouter.ai":
-            headers["HTTP-Referer"] = "https://github.com/vectorize-io/hindsight"
-            headers["X-OpenRouter-Title"] = "Hindsight"
+        state_json = json.dumps(state_payload, ensure_ascii=False)
+        instructions = (
+            "Judge ONLY the current_user_message (not the general topic of background_context_already_in_chat). "
+            "Answer YES only if fulfilling current_user_message requires fetching NEW long-term memory "
+            "(past decisions, personal/infra facts, other projects, specs, or history) that is NOT already in the chat. "
+            "Answer NO for acknowledgments ('okay', 'it was saved', 'done'), mechanical commands "
+            "('commit this', 'run tests', 'reformat', 'make a presentation about this', 'check this host/log'), "
+            "debugging of logs/code already provided, or direct continuations of the current thread."
+        )
+        model_name = self._decision_model_model or ("gemini-decision-2" if is_gemini else "~typesafe/jev-latest")
+        questions = {"needs_memory": {"type": "noul", "instructions": instructions}}
+        if is_gemini:
+            body: dict[str, Any] = {"model": model_name, "input": state_json, "questions": questions}
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": self._decision_model_api_key,
+            }
+        else:
+            body = {"model": model_name, "state": state_json, "questions": questions}
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self._decision_model_api_key}",
+            }
+            if urllib.parse.urlparse(endpoint).hostname == "openrouter.ai":
+                headers["HTTP-Referer"] = "https://github.com/vectorize-io/hindsight"
+                headers["X-OpenRouter-Title"] = "Hindsight"
         t0 = time.monotonic()
         try:
             req = urllib.request.Request(
@@ -3095,7 +3242,9 @@ class HindsightMemoryProvider(MemoryProvider):
                 data = json.loads(resp.read().decode("utf-8"))
             elapsed_ms = (time.monotonic() - t0) * 1000.0
             usage = data.get("usage") or {}
-            gate_input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+            gate_input_tokens = int(
+                usage.get("total_input_tokens") or usage.get("input_tokens") or usage.get("prompt_tokens") or 0
+            )
             raw_noul = ((data.get("answers") or {}).get("needs_memory") or {}).get("noul")
             if raw_noul is None:
                 with self._prefetch_lock:
@@ -3167,6 +3316,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 input_tokens=0,
             )
             return True, None
+
     def _turn_is_current(self, turn: _RecallTurn) -> bool:
         """Caller holds _prefetch_lock; no I/O while that lock is held."""
         return (
@@ -3192,6 +3342,7 @@ class HindsightMemoryProvider(MemoryProvider):
         top1: float | None = None,
         min_kept: float | None = None,
         all_seen_exhausted: bool = False,
+        self_echo_dropped: int = 0,
         recall_ms: float = 0.0,
         render_ms: float = 0.0,
         total_ms: float = 0.0,
@@ -3201,7 +3352,7 @@ class HindsightMemoryProvider(MemoryProvider):
         min_s = f"{min_kept:.4f}" if min_kept is not None else "none"
         logger.info(
             "Hindsight auto-recall: outcome=%s mode=%s raw_facts=%d kept_facts=%d dedup_facts=%d "
-            "raw_chunks=%d kept_chunks=%d dedup_chunks=%d docs=%d chars=%d est_tokens=%d "
+            "raw_chunks=%d kept_chunks=%d dedup_chunks=%d self_echo=%d docs=%d chars=%d est_tokens=%d "
             "top1=%s min_kept=%s recall_ms=%.0f render_ms=%.0f total_ms=%.0f turn=%d session=%s",
             outcome,
             mode,
@@ -3211,6 +3362,7 @@ class HindsightMemoryProvider(MemoryProvider):
             raw_chunks,
             kept_chunks,
             dedup_chunks,
+            self_echo_dropped,
             docs,
             chars,
             est_tokens,
@@ -3232,6 +3384,7 @@ class HindsightMemoryProvider(MemoryProvider):
             raw_chunks=raw_chunks,
             kept_chunks=kept_chunks,
             dedup_chunks=dedup_chunks,
+            self_echo_dropped=self_echo_dropped,
             docs=docs,
             chars=chars,
             est_tokens=est_tokens,
@@ -3278,6 +3431,46 @@ class HindsightMemoryProvider(MemoryProvider):
             # Snapshot normalized text before I/O. The caller may reuse/mutate its
             # transcript while a timed-out worker is still running.
             dialogue = [message.model_dump() for message in recent_dialogue(messages)]
+            skip_reason = classify_non_recallable_turn(query, has_dialogue=bool(dialogue))
+            if skip_reason == "synthetic_callback" or (skip_reason == "short_ack" and self._recall_turn_gate):
+                with self._prefetch_lock:
+                    if not self._turn_is_current(turn):
+                        return ""
+                    loaded_count = len(self._injected_doc_ids)
+                    self._turn_gate_decision = "fast_skip"
+                    self._turn_gate_score = None
+                    self._turn_auto_outcome = "fast_skip"
+                    self._turn_snapshot = TurnMemorySnapshot(
+                        auto_outcome="fast_skip",
+                        gate_decision="fast_skip",
+                        gate_score=None,
+                        injected_facts=0,
+                        injected_chunks=0,
+                        injected_docs=0,
+                        injected_chars=0,
+                    )
+                    out = self._finish_prefetch("", 0)
+                logger.info(
+                    "Hindsight turn gate: decision=fast_skip reason=%s elapsed_ms=0 session=%s",
+                    skip_reason,
+                    self._session_id,
+                )
+                self._emit_telemetry(
+                    "turn_gate",
+                    decision="fast_skip",
+                    reason=skip_reason,
+                    score=None,
+                    threshold=self._recall_turn_gate_threshold,
+                    elapsed_ms=0,
+                    loaded_docs=loaded_count,
+                    input_tokens=0,
+                )
+                self._log_auto_recall(
+                    outcome="fast_skip",
+                    mode=self._context_compiler_mode if self._context_compiler else "ranked",
+                    total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
+                )
+                return "\n\n".join(b for b in (thoughts, out) if b)
             allow_recall, _gate_score = self._should_recall_this_turn(query, dialogue)
             if not allow_recall:
                 with self._prefetch_lock:
@@ -3303,6 +3496,17 @@ class HindsightMemoryProvider(MemoryProvider):
             with self._prefetch_lock:
                 seen_mems = set(self._injected_memory_ids) if self._recall_session_dedup else set()
                 seen_chunks = set(self._injected_chunk_ids) if self._recall_session_dedup else set()
+                seen_chunk_hashes = set(self._injected_chunk_hashes) if self._recall_session_dedup else set()
+            if dialogue:
+                effective_max_selected = min(self._recall_single_hop_max_selected, self._recall_followup_max_selected)
+                effective_max_chunks = (
+                    min(self._recall_max_chunks, self._recall_followup_max_chunks)
+                    if self._recall_max_chunks
+                    else (self._recall_followup_max_chunks or None)
+                )
+            else:
+                effective_max_selected = self._recall_single_hop_max_selected
+                effective_max_chunks = self._recall_max_chunks or None
             retrieval_query = build_recall_query(query, dialogue, max_chars=self._recall_max_input_chars)
             recall_t0 = time.monotonic()
             recalled = self._do_recall(retrieval_query, turn=turn)
@@ -3345,11 +3549,12 @@ class HindsightMemoryProvider(MemoryProvider):
                         recalled.candidates,
                         chunks=recalled.chunks,
                         current_query=query,
-                        max_selected=self._recall_single_hop_max_selected,
+                        max_selected=effective_max_selected,
                         compact_provenance=self._recall_compact_provenance,
-                        max_chunks=self._recall_max_chunks or None,
+                        max_chunks=effective_max_chunks,
                         seen_memory_ids=seen_mems,
                         seen_chunk_ids=seen_chunks,
+                        seen_chunk_hashes=seen_chunk_hashes,
                     )
                     all_seen_exhausted = compiled is None and self._recall_session_dedup
                 arranged = compiled
@@ -3359,9 +3564,10 @@ class HindsightMemoryProvider(MemoryProvider):
                         recalled.candidates,
                         chunks=recalled.chunks,
                         compact_provenance=self._recall_compact_provenance,
-                        max_chunks=self._recall_max_chunks or None,
+                        max_chunks=effective_max_chunks,
                         seen_memory_ids=seen_mems,
                         seen_chunk_ids=seen_chunks,
+                        seen_chunk_hashes=seen_chunk_hashes,
                     )
                     all_seen_exhausted = arranged is None and self._recall_session_dedup
                 if arranged is not None:
@@ -3409,6 +3615,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 if self._recall_session_dedup and arranged is not None:
                     self._injected_memory_ids.update(arranged.memory_ids)
                     self._injected_chunk_ids.update(arranged.chunk_ids)
+                    self._injected_chunk_hashes.update(arranged.chunk_hashes)
                     for doc_id in arranged.document_ids:
                         if doc_id and doc_id not in self._injected_doc_ids:
                             self._injected_doc_ids.append(doc_id)
@@ -3423,6 +3630,8 @@ class HindsightMemoryProvider(MemoryProvider):
                     outcome = "empty"
                 self._turn_auto_outcome = outcome
                 turn_doc_keys = self._record_doc_match_keys_locked(kept_doc_ids) if final_block else []
+                if self._recall_session_dedup and arranged is not None:
+                    self._persist_session_dedup_state_locked()
                 self._turn_snapshot = TurnMemorySnapshot(
                     auto_outcome=outcome,
                     gate_decision=self._turn_gate_decision,
@@ -3453,6 +3662,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 top1=top1_score,
                 min_kept=min_kept_score,
                 all_seen_exhausted=all_seen_exhausted,
+                self_echo_dropped=recalled.self_echo_dropped,
                 recall_ms=recall_ms,
                 render_ms=render_ms,
                 total_ms=(time.monotonic() - prefetch_t0) * 1000.0,
@@ -3542,6 +3752,7 @@ class HindsightMemoryProvider(MemoryProvider):
             self._turn_manual_reflects = 0
             self._turn_manual_retains = 0
             self._turn_snapshot = None
+            self._turn_recall_cache = {}
         link = self._session() if self._thoughts else None
         if link is None or not message:
             return
@@ -4082,9 +4293,7 @@ class HindsightMemoryProvider(MemoryProvider):
         mode exposes none."""
         return ["hindsight_recall", "hindsight_search_pages", "hindsight_read_page", "hindsight_list_pages"]
 
-    def _log_tool_call(
-        self, *, tool: str, results: int, chunks: int, chars: int, elapsed_ms: float
-    ) -> None:
+    def _log_tool_call(self, *, tool: str, results: int, chunks: int, chars: int, elapsed_ms: float) -> None:
         with self._prefetch_lock:
             after_auto = self._turn_auto_outcome
             after_gate_skip = self._turn_gate_decision == "skip"
@@ -4136,6 +4345,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._write_to_banks(list(self._write_bank_ids), _write)
         with self._prefetch_lock:
             self._turn_manual_retains += 1
+            self._turn_recall_cache = {}
         self._log_tool_call(
             tool="hindsight_retain",
             results=1,
@@ -4149,18 +4359,32 @@ class HindsightMemoryProvider(MemoryProvider):
     def _tool_recall(self, args: dict) -> str:
         t0 = time.monotonic()
         query = args["query"]
+        cache_key = " ".join(str(query or "").strip().lower().split())
+        if cache_key:
+            with self._prefetch_lock:
+                cached = self._turn_recall_cache.get(cache_key)
+                if cached is not None:
+                    self._turn_manual_recalls += 1
+            if cached is not None:
+                self._log_tool_call(
+                    tool="hindsight_recall",
+                    results=0,
+                    chunks=0,
+                    chars=len(cached),
+                    elapsed_ms=0.0,
+                )
+                return cached
         logger.debug("Tool hindsight_recall: bank=%s, query_len=%d, budget=%s", self._bank_id, len(query), self._budget)
         payload = self._recall_payload(query, timeout=self._tool_timeout())
         logger.debug("Tool hindsight_recall: %d results, %d chunks", len(payload.results), len(payload.chunks))
         with self._prefetch_lock:
             self._turn_manual_recalls += 1
             recalled_docs = [
-                str(getattr(r, "document_id", None) or "")
-                for r in payload.results
-                if getattr(r, "document_id", None)
+                str(getattr(r, "document_id", None) or "") for r in payload.results if getattr(r, "document_id", None)
             ]
             if recalled_docs:
                 self._record_doc_match_keys_locked(recalled_docs)
+                self._persist_session_dedup_state_locked()
         if not payload.results:
             out = "No relevant memories found."
         else:
@@ -4168,6 +4392,9 @@ class HindsightMemoryProvider(MemoryProvider):
             lines = "\n".join(f"{i}. {_format_memory(r, tz)}" for i, r in enumerate(payload.results, 1))
             chunk_section = render_source_chunks(payload.chunks)
             out = f"{lines}\n\n{chunk_section}" if chunk_section else lines
+        if cache_key:
+            with self._prefetch_lock:
+                self._turn_recall_cache[cache_key] = out
         self._log_tool_call(
             tool="hindsight_recall",
             results=len(payload.results),
@@ -4350,16 +4577,12 @@ class HindsightMemoryProvider(MemoryProvider):
 
         # Invalidate before any bounded joins or flushing: even a same-session
         # rewind must fence a detached current-turn recall immediately.
+        self._reset_session_dedup_state(clear_cache=True)
         with self._prefetch_lock:
             self._context_generation += 1
             self._prefetch_generation += 1
             self._prefetch_result, self._prefetch_count = "", 0
             self._last_recall_returned, self._last_recall_count = False, 0
-            self._injected_memory_ids = set()
-            self._injected_chunk_ids = set()
-            self._injected_doc_ids = []
-            self._session_doc_match_keys = []
-            self._turn_snapshot = None
 
         # 1. Flush buffered turns under the OLD identifiers, resolved BEFORE the
         # rotation (legacy: per-process unique; >=0.5.0: session-scoped + append).
@@ -4409,7 +4632,7 @@ class HindsightMemoryProvider(MemoryProvider):
             cleared_facts = len(self._injected_memory_ids)
             cleared_chunks = len(self._injected_chunk_ids)
             cleared_docs = len(self._injected_doc_ids)
-        self._reset_session_dedup_state()
+        self._reset_session_dedup_state(clear_cache=True)
         logger.info(
             "Hindsight pre-compress dedup reset: cleared_facts=%d cleared_chunks=%d cleared_docs=%d "
             "messages=%d checkpoint=%d session=%s",
@@ -4580,9 +4803,11 @@ class HindsightMemoryProvider(MemoryProvider):
             self._last_recall_returned, self._last_recall_count = False, 0
             self._injected_memory_ids = set()
             self._injected_chunk_ids = set()
+            self._injected_chunk_hashes = set()
             self._injected_doc_ids = []
             self._session_doc_match_keys = []
             self._turn_snapshot = None
+            self._turn_recall_cache = {}
         # The writer finishes in-flight work then exits on the sentinel; the
         # bounded join keeps shutdown predictable even if the daemon is wedged.
         if (writer := self._writer_thread) is not None and writer.is_alive():
