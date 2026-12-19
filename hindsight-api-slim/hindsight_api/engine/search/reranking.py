@@ -530,6 +530,7 @@ class CrossEncoderReranker:
             DecisionRerankOptions(
                 prune=prune,
                 dedup=dedup,
+                dedup_top_k=_cfg.recall_decision_model_dedup_top_k,
                 calibrated_scores=_cfg.recall_decision_model_calibrated_scores,
                 min_top1=_cfg.recall_decision_model_min_top1,
                 tail_floor=_cfg.recall_decision_model_tail_floor,

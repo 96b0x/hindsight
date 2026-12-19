@@ -416,6 +416,8 @@ class DecisionRerank:
         scores: Sequence[float],
         kinds: Sequence[str] | None = None,
         alike: Collection[frozenset[int]] | None = None,
+        *,
+        max_candidates: int | None = None,
     ) -> list[RepeatQuestion]:
         """Dedup's questions: pairs of candidates still in the pool, the better-ranked as A.
 
@@ -429,8 +431,12 @@ class DecisionRerank:
         on the 10th are two occasions, and the model calls those repeats — and, when ``kinds``
         gives each candidate's fact type, pairs of two types: an observation is built from the
         very facts it repeats, and choosing between them is recall's ``prefer_observations``.
+        When ``max_candidates`` is positive, only the top ``max_candidates`` ranked survivors
+        are compared for repeats.
         """
         checked = DecisionRerank._ranked(scores)
+        if max_candidates is not None and max_candidates > 0:
+            checked = checked[:max_candidates]
         # A generator: with pruning off, every pair of 300 candidates would be built only to be cut.
         pairs = (
             (above, slot)

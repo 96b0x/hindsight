@@ -848,6 +848,7 @@ ENV_DECISION_MODEL_VISION = "HINDSIGHT_API_DECISION_MODEL_VISION"
 ENV_DECISION_MODEL_TOKENIZER = "HINDSIGHT_API_DECISION_MODEL_TOKENIZER"
 ENV_RECALL_DECISION_MODEL_PRUNE = "HINDSIGHT_API_RECALL_DECISION_MODEL_PRUNE"
 ENV_RECALL_DECISION_MODEL_DEDUP = "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP"
+ENV_RECALL_DECISION_MODEL_DEDUP_TOP_K = "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K"
 ENV_RECALL_DECISION_MODEL_FALLBACK = "HINDSIGHT_API_RECALL_DECISION_MODEL_FALLBACK"
 ENV_RECALL_DECISION_MODEL_CALIBRATED_SCORES = "HINDSIGHT_API_RECALL_DECISION_MODEL_CALIBRATED_SCORES"
 ENV_RECALL_DECISION_MODEL_MIN_TOP1 = "HINDSIGHT_API_RECALL_DECISION_MODEL_MIN_TOP1"
@@ -1925,6 +1926,31 @@ DECISION_MODEL_PROVIDER_DEFAULTS = {
     ),
 }
 DECISION_MODEL_PROVIDERS = ("none", *DECISION_MODEL_PROVIDER_DEFAULTS)
+
+# Explicit 64k-context Jev slugs (OpenRouter / pinned releases) and Gemini Decision slugs.
+# Bare "jev-latest" on api.typesafe.ai keeps the conservative 26k fallback for 32k endpoints.
+_JEV_64K_MODEL_PREFIXES = (
+    "~typesafe/jev-latest",
+    "typesafe/jev-1.14",
+    "typesafe/jev-1.15",
+    "typesafe/jev-1.16",
+    "jev-1.14",
+    "jev-1.15",
+    "jev-1.16",
+)
+
+
+def _decision_model_window_defaults(
+    provider: str, model: str | None, default_tokenizer: str | None
+) -> tuple[int | None, str | None]:
+    """Return model-aware ``(max_request_tokens, tokenizer)`` defaults when known."""
+    raw = (model or "").strip().lower()
+    tail = raw.lstrip("~").rsplit("/", 1)[-1]
+    if tail.startswith("gemini-decision"):
+        return 220_000, None
+    if provider == "typesafe" and raw.startswith(_JEV_64K_MODEL_PREFIXES):
+        return 52_000, "jev"
+    return None, default_tokenizer
 # The providers reflect's decision-orchestrated mode and the delta page gate run on
 # (MemoryEngine._reflect_decision_model): the ones measured there. Every provider speaks the same
 # questions through DecisionModel, so this is a list of what was checked, not of what can work.
@@ -1947,6 +1973,7 @@ MIN_DECISION_MODEL_MAX_REQUEST_TOKENS = 1_000
 DEFAULT_RECALL_DECISION_MODEL_PRUNE = False
 # Off by default: it costs one more decision-model request per recall.
 DEFAULT_RECALL_DECISION_MODEL_DEDUP = False
+DEFAULT_RECALL_DECISION_MODEL_DEDUP_TOP_K = 25
 # Off by default: a recall ranked by the cross-encoder instead is a quieter, worse answer, so a
 # failing decision model fails the recall unless the operator chose the fallback.
 DEFAULT_RECALL_DECISION_MODEL_FALLBACK = False
@@ -4806,6 +4833,7 @@ class HindsightConfig:
     # candidates it judges no help (prune), and the ones repeating a better-ranked one (dedup).
     recall_decision_model_prune: bool = DEFAULT_RECALL_DECISION_MODEL_PRUNE
     recall_decision_model_dedup: bool = DEFAULT_RECALL_DECISION_MODEL_DEDUP
+    recall_decision_model_dedup_top_k: int = DEFAULT_RECALL_DECISION_MODEL_DEDUP_TOP_K
     # Server-wide (one reranker serves every bank): when the decision model fails a recall's
     # ranking, rank it with the configured HINDSIGHT_API_RERANKER_* chain instead.
     recall_decision_model_fallback: bool = DEFAULT_RECALL_DECISION_MODEL_FALLBACK
@@ -6362,6 +6390,11 @@ class HindsightConfig:
             recall_decision_model_dedup=_parse_boolean_env(
                 ENV_RECALL_DECISION_MODEL_DEDUP, DEFAULT_RECALL_DECISION_MODEL_DEDUP
             ),
+            recall_decision_model_dedup_top_k=_parse_non_negative_int(
+                ENV_RECALL_DECISION_MODEL_DEDUP_TOP_K,
+                os.getenv(ENV_RECALL_DECISION_MODEL_DEDUP_TOP_K),
+                DEFAULT_RECALL_DECISION_MODEL_DEDUP_TOP_K,
+            ),
             recall_decision_model_fallback=_parse_boolean_env(
                 ENV_RECALL_DECISION_MODEL_FALLBACK, DEFAULT_RECALL_DECISION_MODEL_FALLBACK
             ),
@@ -7209,13 +7242,15 @@ class HindsightConfig:
                 return own
             return getattr(self, f"decision_model_{name}")
 
+        model_name = setting("model") or defaults.model
         base_url = setting("base_url") or defaults.base_url
+        model_window, model_tokenizer = _decision_model_window_defaults(provider, model_name, defaults.tokenizer)
         if self.decision_model_max_request_tokens:
             max_request_tokens: int | None = self.decision_model_max_request_tokens
         elif defaults.default_url_fits_requests and (base_url or "").rstrip("/") == defaults.base_url:
             max_request_tokens = None
         else:
-            max_request_tokens = defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            max_request_tokens = model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
         # Checked here, not on the first request: a ceiling no request fits, or a cap no
         # request gets through, would otherwise surface as every decision failing.
         if self.decision_model_timeout <= 0:
@@ -7248,7 +7283,7 @@ class HindsightConfig:
 
         # The endpoint's model, not the provider, decides the vocabulary: a System One
         # endpoint serving another model than Jev sets it.
-        tokenizer = self.decision_model_tokenizer or defaults.tokenizer
+        tokenizer = self.decision_model_tokenizer or model_tokenizer
         if tokenizer is not None:
             from .engine.token_encoding import check_encoding
 
@@ -7297,21 +7332,23 @@ class HindsightConfig:
             api_key = saved_api_key()
         if not api_key or not base_url:
             return None
+        model_name = self.decision_model_model or defaults.model
+        model_window, model_tokenizer = _decision_model_window_defaults(provider, model_name, defaults.tokenizer)
         if self.decision_model_max_request_tokens:
             max_request_tokens: int | None = self.decision_model_max_request_tokens
         elif defaults.default_url_fits_requests and base_url.rstrip("/") == defaults.base_url:
             max_request_tokens = None
         else:
-            max_request_tokens = defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            max_request_tokens = model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
         return DecisionModelConfig(
             provider=provider,
             api_key=api_key,
-            model=self.decision_model_model or defaults.model,
+            model=model_name,
             base_url=base_url,
             timeout=self.decision_model_timeout,
             max_concurrent=self.decision_model_max_concurrent,
             max_request_tokens=max_request_tokens,
-            tokenizer=self.decision_model_tokenizer or defaults.tokenizer,
+            tokenizer=self.decision_model_tokenizer or model_tokenizer,
             vision=False,
         )
 

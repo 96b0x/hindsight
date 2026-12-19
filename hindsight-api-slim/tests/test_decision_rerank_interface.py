@@ -180,3 +180,15 @@ def test_calibrated_scores_two_tier_pruning():
     assert words.calibrated_scores([0.76, 0.55, 0.48, 0.30], prune=True) == [0.76, 0.55, 0.48, 0.0]
     # High best raises relative cutoff to 0.45 * 0.96 = 0.432.
     assert words.calibrated_scores([0.96, 0.50, 0.40], prune=True) == [0.96, 0.50, 0.0]
+
+
+def test_repeat_questions_respects_max_candidates_cap():
+    """max_candidates limits dedup comparisons to the top-K ranked candidates."""
+    words = decision_rerank_interface.DecisionRerank(count=lambda t: len(t.split()), truncate=lambda t, n: t)
+    docs = ["fact a", "fact b", "fact c", "fact d"]
+    scores = words.scores([0.9, 0.8, 0.7, 0.6])
+    # Without cap: 6 pairs across all 4 candidates.
+    assert len(words.repeat_questions(docs, scores)) == 6
+    # With max_candidates=2: only (0, 1) is compared; candidates 2 and 3 are untouched.
+    capped = words.repeat_questions(docs, scores, max_candidates=2)
+    assert [(q.above, q.slot) for q in capped] == [(0, 1)]

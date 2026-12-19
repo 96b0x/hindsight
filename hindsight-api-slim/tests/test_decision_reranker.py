@@ -618,3 +618,24 @@ class TestCalibratedScoresAndPrune:
         assert strong_res.funnel.after_dedup == 1
         assert strong_res.funnel.jev_rerank_tokens == 1200
         assert strong_res.funnel.jev_dedup_tokens == 350
+
+    async def test_dedup_top_k_limits_repeat_checks_to_top_ranked_candidates(self, monkeypatch):
+        """HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K=2 only compares the top 2 ranked candidates."""
+        from hindsight_api import config as config_module
+
+        monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K", "2")
+        monkeypatch.setattr(config_module, "get_config", config_module.HindsightConfig.from_env)
+
+        a, b, c = "tea is genmaicha", "sencha afternoon", "tea is genmaicha repeat"
+        client = _Client({a: 0.95, b: 0.85, c: 0.75}, repeats={(a, c)})
+        res = await CrossEncoderReranker(cross_encoder=_reranker(client)).rerank(
+            "tea",
+            [_candidate(a), _candidate(b), _candidate(c)],
+            prune=False,
+            dedup=True,
+        )
+        # Candidate c is rank 3 (> dedup_top_k=2), so it is not compared against a and stays kept.
+        assert [r.candidate.retrieval.text for r in res.results] == [a, b, c]
+        assert res.funnel is not None
+        assert res.funnel.dedup_pairs_asked == 1
+        assert res.funnel.dedup_dropped == 0

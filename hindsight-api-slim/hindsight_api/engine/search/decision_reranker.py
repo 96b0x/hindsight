@@ -59,6 +59,7 @@ class DecisionRerankOptions:
 
     prune: bool = False
     dedup: bool = False
+    dedup_top_k: int = 0
     calibrated_scores: bool = False
     min_top1: float = CALIBRATED_MIN_TOP1
     tail_floor: float = CALIBRATED_TAIL_FLOOR
@@ -167,7 +168,13 @@ class DecisionModelReranker(CrossEncoderModel):
         if options.dedup:
             # The second request: its pairs depend on the ranking answers above.
             kinds = [options.fact_types[index] for index in indices] if options.fact_types else None
-            repeats = rerank.repeat_questions(subset, ranked, kinds, await self._alike(options, indices, ranked))
+            repeats = rerank.repeat_questions(
+                subset,
+                ranked,
+                kinds,
+                await self._alike(options, indices, ranked),
+                max_candidates=options.dedup_top_k or None,
+            )
             dedup_pairs_asked = len(repeats)
             if repeats:
                 found = await self._client.ask_all(

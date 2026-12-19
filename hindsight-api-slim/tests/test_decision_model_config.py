@@ -797,3 +797,51 @@ async def test_one_question_over_the_models_window_raises():
     async with stub_server(upstream.handle) as base_url:
         with pytest.raises(Exception, match="max_tokens_exceeded"):
             await _splitting_client(base_url).ask_all("q", _nouls(1, "word " * 1_000), scope="decision_test")
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_tokens", "expected_tokenizer"),
+    [
+        ("~typesafe/jev-latest", 52_000, "jev"),
+        ("typesafe/jev-1.16", 52_000, "jev"),
+        ("typesafe/jev-1.14", 52_000, "jev"),
+        ("~google/gemini-decision-latest", 220_000, None),
+        ("google/gemini-decision-2", 220_000, None),
+    ],
+)
+def test_model_aware_window_and_tokenizer_defaults(monkeypatch, model, expected_tokens, expected_tokenizer):
+    cfg = _config(monkeypatch, {**_GLOBAL, "HINDSIGHT_API_DECISION_MODEL_MODEL": model})
+    recall_dm = cfg.decision_model_config("recall")
+    assert recall_dm.max_request_tokens == expected_tokens
+    assert recall_dm.tokenizer == expected_tokenizer
+    retain_dm = cfg.retain_decision_model_config()
+    assert retain_dm is not None
+    assert retain_dm.max_request_tokens == expected_tokens
+    assert retain_dm.tokenizer == expected_tokenizer
+
+
+def test_explicit_max_request_tokens_overrides_model_aware_default(monkeypatch):
+    cfg = _config(
+        monkeypatch,
+        {
+            **_GLOBAL,
+            "HINDSIGHT_API_DECISION_MODEL_MODEL": "~typesafe/jev-latest",
+            "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS": "40000",
+        },
+    )
+    assert cfg.decision_model_config("recall").max_request_tokens == 40_000
+    assert cfg.retain_decision_model_config().max_request_tokens == 40_000
+
+
+def test_recall_decision_model_dedup_top_k_default_and_override(monkeypatch):
+    assert _config(monkeypatch, _GLOBAL).recall_decision_model_dedup_top_k == 25
+    assert (
+        _config(monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "0"})
+        .recall_decision_model_dedup_top_k
+        == 0
+    )
+    assert (
+        _config(monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "12"})
+        .recall_decision_model_dedup_top_k
+        == 12
+    )
