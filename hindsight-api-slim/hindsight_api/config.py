@@ -1951,6 +1951,8 @@ def _decision_model_window_defaults(
     if provider == "typesafe" and raw.startswith(_JEV_64K_MODEL_PREFIXES):
         return 52_000, "jev"
     return None, default_tokenizer
+
+
 # The providers reflect's decision-orchestrated mode and the delta page gate run on
 # (MemoryEngine._reflect_decision_model): the ones measured there. Every provider speaks the same
 # questions through DecisionModel, so this is a list of what was checked, not of what can work.
@@ -7250,7 +7252,9 @@ class HindsightConfig:
         elif defaults.default_url_fits_requests and (base_url or "").rstrip("/") == defaults.base_url:
             max_request_tokens = None
         else:
-            max_request_tokens = model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            max_request_tokens = (
+                model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            )
         # Checked here, not on the first request: a ceiling no request fits, or a cap no
         # request gets through, would otherwise surface as every decision failing.
         if self.decision_model_timeout <= 0:
@@ -7339,7 +7343,9 @@ class HindsightConfig:
         elif defaults.default_url_fits_requests and base_url.rstrip("/") == defaults.base_url:
             max_request_tokens = None
         else:
-            max_request_tokens = model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            max_request_tokens = (
+                model_window or defaults.max_request_tokens or DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS
+            )
         return DecisionModelConfig(
             provider=provider,
             api_key=api_key,

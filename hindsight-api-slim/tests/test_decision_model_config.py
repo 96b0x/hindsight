@@ -836,12 +836,14 @@ def test_explicit_max_request_tokens_overrides_model_aware_default(monkeypatch):
 def test_recall_decision_model_dedup_top_k_default_and_override(monkeypatch):
     assert _config(monkeypatch, _GLOBAL).recall_decision_model_dedup_top_k == 25
     assert (
-        _config(monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "0"})
-        .recall_decision_model_dedup_top_k
+        _config(
+            monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "0"}
+        ).recall_decision_model_dedup_top_k
         == 0
     )
     assert (
-        _config(monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "12"})
-        .recall_decision_model_dedup_top_k
+        _config(
+            monkeypatch, {**_GLOBAL, "HINDSIGHT_API_RECALL_DECISION_MODEL_DEDUP_TOP_K": "12"}
+        ).recall_decision_model_dedup_top_k
         == 12
     )
